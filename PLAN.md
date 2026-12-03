@@ -71,14 +71,14 @@ Bảng đối chiếu các thay đổi bắt buộc để chuyển đổi Databa
 - [x] Bổ sung Health Check endpoints (`/health`, `/health/ready`) kiểm tra kết nối PostgreSQL & Redis phục vụ Docker `healthcheck`.
 
 ### Giai đoạn 2: Bảo mật, Authentication nâng cao & Chuẩn hóa API
-- [ ] Vá lỗ hổng leo thang đặc quyền tại `AuthController.Register` & `AuthService.RegisterAsync` (chặn tự truyền `Role`; chỉ Admin/HR được tạo tài khoản nội bộ hoặc đăng ký công khai ép cứng role `Employee` kèm tạo bản ghi `Employee` trong transaction).
-- [ ] Vá lỗ hổng IDOR tại `EmployeeController.GetById` và `AttendanceController.GetByEmployeeId` (kiểm tra quyền sở hữu hoặc vai trò quản lý).
-- [ ] Siết chặt JWT (`ValidateIssuer = true`, `ValidateAudience = true`, `ValidateLifetime = true`, `ClockSkew = TimeSpan.Zero`), loại bỏ secret hardcode, siết CORS theo `AllowedOrigins` cấu hình được.
-- [ ] Bật **Account Lockout** của ASP.NET Core Identity và **Rate Limiting** (`AddRateLimiter`) trên các endpoint nhạy cảm (`/api/auth/login`).
-- [ ] Nâng cấp Authentication: thêm bảng `RefreshTokens` và các endpoint `POST /api/auth/refresh-token`, `POST /api/auth/logout` (thu hồi token), `POST /api/auth/change-password`, `GET /api/auth/me`.
-- [ ] Mở rộng RBAC lên 5 vai trò theo tài liệu thiết kế: `Admin`, `Director`, `HR`, `Manager`, `Employee` với Policy-based Authorization rõ ràng.
-- [ ] Chuẩn hóa phản hồi API qua `ApiResponse<T>` và `PagedResult<T>`: bổ sung phân trang (`page`, `pageSize`), tìm kiếm, lọc và sắp xếp cho `GET /api/employee` và `GET /api/attendance` (loại bỏ `Include` toàn bộ lịch sử khi lấy danh sách nhân viên).
-- [ ] Tích hợp **FluentValidation** cho toàn bộ DTO, **Serilog** (Structured Logging), và bọc **Database Transaction** cho `Create/Delete Employee` (đồng bộ `IdentityUser`) và `ImportEmployeesFromExcelAsync`.
+- [x] Vá lỗ hổng leo thang đặc quyền tại `AuthController.Register` & `AuthService.RegisterAsync` (chặn tự truyền `Role`; chỉ Admin/HR được tạo tài khoản nội bộ hoặc đăng ký công khai ép cứng role `Employee` kèm tạo bản ghi `Employee` trong transaction).
+- [x] Vá lỗ hổng IDOR tại `EmployeeController.GetById` và `AttendanceController.GetByEmployeeId` (kiểm tra quyền sở hữu hoặc vai trò quản lý).
+- [x] Siết chặt JWT (`ValidateIssuer = true`, `ValidateAudience = true`, `ValidateLifetime = true`, `ClockSkew = TimeSpan.Zero`), loại bỏ secret hardcode, siết CORS theo `AllowedOrigins` cấu hình được.
+- [x] Bật **Account Lockout** của ASP.NET Core Identity và **Rate Limiting** (`AddRateLimiter`) trên các endpoint nhạy cảm (`/api/auth/login`).
+- [x] Nâng cấp Authentication: thêm bảng `RefreshTokens` và các endpoint `POST /api/auth/refresh-token`, `POST /api/auth/logout` (thu hồi token), `POST /api/auth/change-password`, `GET /api/auth/me`.
+- [x] Mở rộng RBAC lên 5 vai trò theo tài liệu thiết kế: `Admin`, `Director`, `HR`, `Manager`, `Employee` với Policy-based Authorization rõ ràng.
+- [x] Chuẩn hóa phản hồi API qua `ApiResponse<T>` và `PagedResult<T>`: bổ sung phân trang (`page`, `pageSize`), tìm kiếm, lọc và sắp xếp cho `GET /api/employee` và `GET /api/attendance` (loại bỏ `Include` toàn bộ lịch sử khi lấy danh sách nhân viên).
+- [x] Tích hợp **FluentValidation** cho toàn bộ DTO, **Serilog** (Structured Logging), và bọc **Database Transaction** cho `Create/Delete Employee` (đồng bộ `IdentityUser`) và `ImportEmployeesFromExcelAsync`.
 
 ### Giai đoạn 3: Mở rộng Domain Core HRMS
 - [ ] Chuẩn hóa Master Data: thêm bảng `Departments` (`Code`, `Name`, `Description`, `ManagerId`, `IsActive`) và `Positions` (`Code`, `Name`, `Level`, `Description`) thay cho Enum cứng hiện tại.

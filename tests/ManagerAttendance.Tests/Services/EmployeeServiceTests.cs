@@ -18,6 +18,7 @@ public class EmployeeServiceTests
 {
     private Mock<IUnitOfWork> _unitOfWorkMock;
     private Mock<IEmployeeRepository> _employeeRepoMock;
+    private Mock<IRefreshTokenRepository> _refreshTokenRepoMock;
     private Mock<ILogger<EmployeeService>> _loggerMock;
     private Mock<IMapper> _mapperMock;
     private Mock<UserManager<IdentityUser>> _userManagerMock;
@@ -28,6 +29,7 @@ public class EmployeeServiceTests
     {
         _unitOfWorkMock = new Mock<IUnitOfWork>();
         _employeeRepoMock = new Mock<IEmployeeRepository>();
+        _refreshTokenRepoMock = new Mock<IRefreshTokenRepository>();
         _loggerMock = new Mock<ILogger<EmployeeService>>();
         _mapperMock = new Mock<IMapper>();
 
@@ -36,6 +38,19 @@ public class EmployeeServiceTests
             userStoreMock.Object, null!, null!, null!, null!, null!, null!, null!, null!);
 
         _unitOfWorkMock.Setup(u => u.Employees).Returns(_employeeRepoMock.Object);
+        _unitOfWorkMock.Setup(u => u.RefreshTokens).Returns(_refreshTokenRepoMock.Object);
+
+        _unitOfWorkMock.Setup(u => u.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()))
+            .Returns<Func<CancellationToken, Task>, CancellationToken>((op, ct) => op(ct));
+
+        _unitOfWorkMock.Setup(u => u.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task<EmployeeDto>>>(), It.IsAny<CancellationToken>()))
+            .Returns<Func<CancellationToken, Task<EmployeeDto>>, CancellationToken>((op, ct) => op(ct));
+
+        _unitOfWorkMock.Setup(u => u.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task<bool>>>(), It.IsAny<CancellationToken>()))
+            .Returns<Func<CancellationToken, Task<bool>>, CancellationToken>((op, ct) => op(ct));
+
+        _unitOfWorkMock.Setup(u => u.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task<List<EmployeeDto>>>>(), It.IsAny<CancellationToken>()))
+            .Returns<Func<CancellationToken, Task<List<EmployeeDto>>>, CancellationToken>((op, ct) => op(ct));
 
         // Setup Mapper Mappings
         _mapperMock.Setup(m => m.Map<IEnumerable<EmployeeDto>>(It.IsAny<IEnumerable<Employee>>()))
@@ -49,6 +64,18 @@ public class EmployeeServiceTests
                 TechnicalDirection = (e as Developer)?.TechnicalDirection,
                 TestingMethodology = (e as QA)?.TestingMethodology
             }));
+
+        _mapperMock.Setup(m => m.Map<List<EmployeeDto>>(It.IsAny<IEnumerable<Employee>>()))
+            .Returns((IEnumerable<Employee> src) => src.Select(e => new EmployeeDto
+            {
+                Id = e.Id,
+                FirstName = e.FirstName,
+                LastName = e.LastName,
+                Email = e.Email,
+                EmployeeType = e.GetType().Name,
+                TechnicalDirection = (e as Developer)?.TechnicalDirection,
+                TestingMethodology = (e as QA)?.TestingMethodology
+            }).ToList());
 
         _mapperMock.Setup(m => m.Map<EmployeeDto>(It.IsAny<Employee>()))
             .Returns((Employee e) => new EmployeeDto
@@ -187,6 +214,9 @@ public class EmployeeServiceTests
             CodingSkillsFlag = "C#, SQL"
         };
 
+        _userManagerMock.Setup(u => u.FindByIdAsync("user-123"))
+            .ReturnsAsync(new IdentityUser { Id = "user-123", Email = "bob@example.com" });
+
         _employeeRepoMock.Setup(r => r.AddAsync(It.IsAny<Developer>(), default))
             .Returns(Task.CompletedTask);
 
@@ -203,6 +233,34 @@ public class EmployeeServiceTests
 
         _employeeRepoMock.Verify(r => r.AddAsync(It.IsAny<Developer>(), default), Times.Once);
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(default), Times.Once);
+    }
+
+    [Test]
+    public async Task CreateDeveloperAsync_WhenSuppliedUserIdDoesNotExist_ShouldThrowArgumentException()
+    {
+        // Arrange
+        var dto = new CreateDeveloperDto
+        {
+            UserId = "missing-user-id",
+            FirstName = "Fake",
+            LastName = "User",
+            Email = "fake@example.com",
+            TechnicalDirection = "Backend",
+            CodingSkillsFlag = "C#"
+        };
+
+        _employeeRepoMock.Setup(r => r.GetByEmailAsync("fake@example.com", false, default))
+            .ReturnsAsync((Employee?)null);
+        _userManagerMock.Setup(u => u.FindByIdAsync("missing-user-id"))
+            .ReturnsAsync((IdentityUser?)null);
+
+        // Act & Assert
+        await Should.ThrowAsync<ArgumentException>(async () =>
+        {
+            await _employeeService.CreateDeveloperAsync(dto);
+        });
+
+        _employeeRepoMock.Verify(r => r.AddAsync(It.IsAny<Employee>(), default), Times.Never);
     }
 
     [Test]
@@ -301,5 +359,88 @@ public class EmployeeServiceTests
 
         _userManagerMock.Verify(u => u.CreateAsync(It.Is<IdentityUser>(user => user.Email == "charlie.dev@example.com"), "Employee123!"), Times.Once);
         _userManagerMock.Verify(u => u.AddToRoleAsync(It.IsAny<IdentityUser>(), "Employee"), Times.Once);
+    }
+
+    [Test]
+    public async Task CreateDeveloperAsync_WhenIdentityUserCreationFails_ShouldThrowAndNotSaveEmployee()
+    {
+        // Arrange
+        var dto = new CreateDeveloperDto
+        {
+            FirstName = "Fail",
+            LastName = "User",
+            Email = "fail.user@example.com",
+            TechnicalDirection = "Backend",
+            CodingSkillsFlag = "C#"
+        };
+
+        _employeeRepoMock.Setup(r => r.GetByEmailAsync("fail.user@example.com", false, default))
+            .ReturnsAsync((Employee?)null);
+
+        _userManagerMock.Setup(u => u.FindByEmailAsync("fail.user@example.com"))
+            .ReturnsAsync((IdentityUser?)null);
+
+        _userManagerMock.Setup(u => u.CreateAsync(It.IsAny<IdentityUser>(), "Employee123!"))
+            .ReturnsAsync(IdentityResult.Failed(new IdentityError { Description = "Password too weak" }));
+
+        // Act & Assert
+        await Should.ThrowAsync<InvalidOperationException>(async () =>
+        {
+            await _employeeService.CreateDeveloperAsync(dto);
+        });
+
+        _employeeRepoMock.Verify(r => r.AddAsync(It.IsAny<Employee>(), default), Times.Never);
+    }
+
+    [Test]
+    public async Task DeleteEmployeeAsync_WithLinkedIdentityUser_ShouldRevokeTokensAndDeleteUser()
+    {
+        // Arrange
+        var employee = new Developer { Id = 12, UserId = "uid-12", Email = "del@example.com", FirstName = "Del" };
+        var identityUser = new IdentityUser { Id = "uid-12", Email = "del@example.com" };
+
+        _employeeRepoMock.Setup(r => r.GetByIdAsync(12, default))
+            .ReturnsAsync(employee);
+        _userManagerMock.Setup(u => u.FindByIdAsync("uid-12"))
+            .ReturnsAsync(identityUser);
+        _userManagerMock.Setup(u => u.DeleteAsync(identityUser))
+            .ReturnsAsync(IdentityResult.Success);
+        _unitOfWorkMock.Setup(u => u.SaveChangesAsync(default))
+            .ReturnsAsync(1);
+
+        // Act
+        var result = await _employeeService.DeleteEmployeeAsync(12);
+
+        // Assert
+        result.ShouldBeTrue();
+        _employeeRepoMock.Verify(r => r.Remove(employee), Times.Once);
+        _refreshTokenRepoMock.Verify(r => r.RevokeAllUserTokensAsync("uid-12", null, "Employee deleted", default), Times.Once);
+        _userManagerMock.Verify(u => u.DeleteAsync(identityUser), Times.Once);
+    }
+
+    [Test]
+    public async Task GetPagedEmployeesAsync_ShouldReturnPagedResult()
+    {
+        // Arrange
+        var queryParams = new EmployeeQueryParameters { Page = 2, PageSize = 5 };
+        IReadOnlyList<Employee> items = new List<Employee>
+        {
+            new Developer { Id = 6, FirstName = "Dev6", LastName = "Test", Email = "dev6@example.com", TechnicalDirection = "Backend" }
+        };
+
+        _employeeRepoMock.Setup(r => r.GetPagedEmployeesAsync(queryParams, default))
+            .ReturnsAsync((items, 11));
+
+        // Act
+        var result = await _employeeService.GetPagedEmployeesAsync(queryParams);
+
+        // Assert
+        result.Page.ShouldBe(2);
+        result.PageSize.ShouldBe(5);
+        result.TotalCount.ShouldBe(11);
+        result.TotalPages.ShouldBe(3);
+        result.HasPreviousPage.ShouldBeTrue();
+        result.HasNextPage.ShouldBeTrue();
+        result.Items.Count.ShouldBe(1);
     }
 }

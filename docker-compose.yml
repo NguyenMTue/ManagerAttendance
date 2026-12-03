@@ -55,7 +55,9 @@ services:
       JwtSettings__Secret: ${JWT_SECRET:-SuperSecretKeyForManagerAttendanceApp123!}
       JwtSettings__Issuer: ${JWT_ISSUER:-ManagerAttendanceAPI}
       JwtSettings__Audience: ${JWT_AUDIENCE:-ManagerAttendanceClients}
-      JwtSettings__ExpiryMinutes: ${JWT_EXPIRY_MINUTES:-120}
+      JwtSettings__ExpiryMinutes: ${JWT_EXPIRY_MINUTES:-15}
+      JwtSettings__RefreshTokenExpiryDays: ${JWT_REFRESH_TOKEN_EXPIRY_DAYS:-7}
+      Cors__AllowedOrigins__0: ${CORS_ALLOWED_ORIGIN:-http://localhost:3000}
     ports:
       - "${API_PORT:-5000}:5000"
     networks:

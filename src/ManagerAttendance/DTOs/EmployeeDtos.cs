@@ -115,3 +115,16 @@ public class ExcelRowErrorDto
     public string ErrorMessage { get; set; } = string.Empty;
     public string RawData { get; set; } = string.Empty;
 }
+
+public class EmployeeQueryParameters
+{
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = 20;
+    public string? Search { get; set; }
+    public DepartmentType? Department { get; set; }
+    public BandType? Band { get; set; }
+    public bool? IsActive { get; set; }
+    public string? EmployeeType { get; set; }
+    public string? SortBy { get; set; }
+    public string? SortOrder { get; set; }
+}

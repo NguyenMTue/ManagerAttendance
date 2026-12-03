@@ -3,6 +3,8 @@ namespace ManagerAttendance.Enums;
 public enum RoleType
 {
     Admin = 1,
-    Manager = 2,
-    Employee = 3
+    Director = 2,
+    HR = 3,
+    Manager = 4,
+    Employee = 5
 }

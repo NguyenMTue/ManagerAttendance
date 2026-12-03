@@ -1,6 +1,9 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using ManagerAttendance.Common;
 using ManagerAttendance.DTOs;
 using ManagerAttendance.Enums;
 
@@ -9,6 +12,10 @@ namespace ConsoleClient;
 class Program
 {
     private static readonly HttpClient _httpClient = CreateHttpClient();
+    private static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() }
+    };
     private static string? _jwtToken = null;
     private static string _userEmail = "Chưa đăng nhập";
     private static string _userRole = "Guest";
@@ -86,7 +93,7 @@ class Program
                         break;
                 }
             }
-            else if (_userRole == "Manager" || _userRole == "Admin")
+            else if (IsManagementRole())
             {
                 switch (choice)
                 {
@@ -193,7 +200,7 @@ class Program
 
             if (response.IsSuccessStatusCode)
             {
-                var authResult = await response.Content.ReadFromJsonAsync<AuthResponseDto>();
+                var authResult = await ReadApiDataAsync<AuthResponseDto>(response);
                 if (authResult != null)
                 {
                     _jwtToken = authResult.Token;
@@ -248,7 +255,7 @@ class Program
 
             if (response.IsSuccessStatusCode)
             {
-                var record = await response.Content.ReadFromJsonAsync<AttendanceRecordDto>();
+                var record = await ReadApiDataAsync<AttendanceRecordDto>(response);
                 ShowSuccess($"Check-in thành công cho bản thân! ID: {record?.Id} | NV: {record?.EmployeeName} | Thời gian: {record?.ArrivalTime.ToLocalTime()} | Trạng thái: {record?.Status}");
             }
             else
@@ -282,7 +289,7 @@ class Program
 
             if (response.IsSuccessStatusCode)
             {
-                var record = await response.Content.ReadFromJsonAsync<AttendanceRecordDto>();
+                var record = await ReadApiDataAsync<AttendanceRecordDto>(response);
                 ShowSuccess($"Check-out thành công cho bản thân! NV: {record?.EmployeeName} | Thời gian ra: {record?.DepartureTime?.ToLocalTime()} | Ghi chú: {record?.Notes}");
             }
             else
@@ -302,10 +309,11 @@ class Program
         Console.WriteLine("=== DANH SÁCH TẤT CẢ NHÂN VIÊN ===");
         try
         {
-            var response = await _httpClient.GetAsync($"{_baseUrl}/api/employee");
+            var response = await _httpClient.GetAsync($"{_baseUrl}/api/employee?page=1&pageSize=100");
             if (response.IsSuccessStatusCode)
             {
-                var employees = await response.Content.ReadFromJsonAsync<List<EmployeeDto>>();
+                var pagedResult = await ReadApiDataAsync<PagedResult<EmployeeDto>>(response);
+                var employees = pagedResult?.Items;
                 if (employees != null && employees.Any())
                 {
                     Console.WriteLine($"\n{"ID",-5} | {"Họ và Tên",-20} | {"Email",-28} | {"Loại NV",-12} | {"Phòng ban",-12} | {"Cấp bậc",-10}");
@@ -349,7 +357,7 @@ class Program
             var response = await _httpClient.GetAsync($"{_baseUrl}/api/attendance/my-history");
             if (response.IsSuccessStatusCode)
             {
-                var records = await response.Content.ReadFromJsonAsync<List<AttendanceRecordDto>>();
+                var records = await ReadApiDataAsync<List<AttendanceRecordDto>>(response);
                 if (records != null && records.Any())
                 {
                     Console.WriteLine($"\n{"Tên nhân viên",-22} | {"Thời gian vào (CheckIn)",-24} | {"Thời gian ra (CheckOut)",-24} | {"Trạng thái",-12} | {"Ghi chú",-20}");
@@ -391,14 +399,24 @@ class Program
         {
             Console.Write("Nhập Employee ID để xem lịch sử [Hoặc bấm Enter để xem tất cả]: ");
             var inputId = Console.ReadLine()?.Trim();
-            string requestUrl = string.IsNullOrWhiteSpace(inputId) 
-                ? $"{_baseUrl}/api/attendance" 
+            string requestUrl = string.IsNullOrWhiteSpace(inputId)
+                ? $"{_baseUrl}/api/attendance?page=1&pageSize=100"
                 : $"{_baseUrl}/api/attendance/employee/{inputId}";
 
             var response = await _httpClient.GetAsync(requestUrl);
             if (response.IsSuccessStatusCode)
             {
-                var records = await response.Content.ReadFromJsonAsync<List<AttendanceRecordDto>>();
+                List<AttendanceRecordDto>? records;
+                if (string.IsNullOrWhiteSpace(inputId))
+                {
+                    var paged = await ReadApiDataAsync<PagedResult<AttendanceRecordDto>>(response);
+                    records = paged?.Items?.ToList();
+                }
+                else
+                {
+                    records = await ReadApiDataAsync<List<AttendanceRecordDto>>(response);
+                }
+
                 if (records != null && records.Any())
                 {
                     Console.WriteLine($"\n{"Tên nhân viên",-22} | {"Thời gian vào (CheckIn)",-24} | {"Thời gian ra (CheckOut)",-24} | {"Trạng thái",-12} | {"Ghi chú",-20}");
@@ -430,9 +448,9 @@ class Program
     private static async Task CreateEmployeeAsync()
     {
         Console.WriteLine("=== TẠO MỚI NHÂN VIÊN ===");
-        if (_userRole != "Admin" && _userRole != "Manager")
+        if (!CanManageEmployees())
         {
-            ShowError("Chức năng này yêu cầu quyền Admin hoặc Manager!");
+            ShowError("Chức năng này yêu cầu quyền Admin, HR hoặc Manager!");
             return;
         }
 
@@ -442,8 +460,6 @@ class Program
         Console.WriteLine("3. Manager");
         Console.Write("Lựa chọn: ");
         var typeChoice = Console.ReadLine();
-
-        var autoUserId = Guid.NewGuid().ToString();
 
         Console.Write("Họ: ");
         var firstName = Console.ReadLine() ?? string.Empty;
@@ -461,7 +477,6 @@ class Program
                 var tech = Console.ReadLine() ?? "Backend";
                 var dto = new CreateDeveloperDto
                 {
-                    UserId = autoUserId,
                     FirstName = firstName,
                     LastName = lastName,
                     Email = email,
@@ -476,7 +491,6 @@ class Program
                 var method = Console.ReadLine() ?? "Automation";
                 var dto = new CreateQADto
                 {
-                    UserId = autoUserId,
                     FirstName = firstName,
                     LastName = lastName,
                     Email = email,
@@ -489,7 +503,6 @@ class Program
             {
                 var dto = new CreateManagerDto
                 {
-                    UserId = autoUserId,
                     FirstName = firstName,
                     LastName = lastName,
                     Email = email,
@@ -501,7 +514,7 @@ class Program
 
             if (response.IsSuccessStatusCode)
             {
-                var created = await response.Content.ReadFromJsonAsync<EmployeeDto>();
+                var created = await ReadApiDataAsync<EmployeeDto>(response);
                 ShowSuccess($"Tạo nhân viên thành công! ID: {created?.Id} | Họ tên: {created?.FirstName} {created?.LastName}");
             }
             else
@@ -518,9 +531,9 @@ class Program
     private static async Task AdjustEmployeePositionOrStatusAsync()
     {
         Console.WriteLine("=== ĐIỀU CHỈNH CHỨC VỤ / TRẠNG THÁI NHÂN VIÊN ===");
-        if (_userRole != "Admin" && _userRole != "Manager")
+        if (!CanManageEmployees())
         {
-            ShowError("Chức năng này yêu cầu quyền Admin hoặc Manager!");
+            ShowError("Chức năng này yêu cầu quyền Admin, HR hoặc Manager!");
             return;
         }
 
@@ -607,9 +620,9 @@ class Program
     private static async Task ImportEmployeesFromExcelAsync()
     {
         Console.WriteLine("=== NHẬP DANH SÁCH NHÂN VIÊN TỪ FILE EXCEL (.XLSX) ===");
-        if (_userRole != "Admin" && _userRole != "Manager")
+        if (!CanManageEmployees())
         {
-            ShowError("Chức năng này yêu cầu quyền Admin hoặc Manager!");
+            ShowError("Chức năng này yêu cầu quyền Admin, HR hoặc Manager!");
             return;
         }
 
@@ -647,7 +660,7 @@ class Program
                 return;
             }
 
-            var res = await dryRunResponse.Content.ReadFromJsonAsync<ExcelImportResultDto>();
+            var res = await ReadApiDataAsync<ExcelImportResultDto>(dryRunResponse);
             if (res == null)
             {
                 ShowError("Không thể đọc phản hồi kiểm tra từ Server.");
@@ -747,7 +760,7 @@ class Program
 
             if (importResponse.IsSuccessStatusCode)
             {
-                var saveRes = await importResponse.Content.ReadFromJsonAsync<ExcelImportResultDto>();
+                var saveRes = await ReadApiDataAsync<ExcelImportResultDto>(importResponse);
                 ShowSuccess($"Đã thêm thành công {saveRes?.ImportedEmployees?.Count ?? res.SuccessCount} nhân viên vào Cơ sở dữ liệu!");
             }
             else
@@ -770,6 +783,22 @@ class Program
         _employeeId = null;
         _httpClient.DefaultRequestHeaders.Authorization = null;
         ShowSuccess("Đã đăng xuất khỏi hệ thống.");
+    }
+
+    private static bool IsManagementRole()
+    {
+        return _userRole is AppRoles.Admin or AppRoles.Director or AppRoles.HR or AppRoles.Manager;
+    }
+
+    private static bool CanManageEmployees()
+    {
+        return _userRole is AppRoles.Admin or AppRoles.HR or AppRoles.Manager;
+    }
+
+    private static async Task<T?> ReadApiDataAsync<T>(HttpResponseMessage response)
+    {
+        var apiResponse = await response.Content.ReadFromJsonAsync<ApiResponse<T>>(_jsonOptions);
+        return apiResponse != null ? apiResponse.Data : default;
     }
 
     private static HttpClient CreateHttpClient()

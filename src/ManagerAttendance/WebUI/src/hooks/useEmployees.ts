@@ -3,6 +3,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/axios';
 import {
+  ApiResponse,
+  PagedResult,
   EmployeeDto,
   CreateDeveloperDto,
   CreateQADto,
@@ -18,15 +20,15 @@ export function useEmployees() {
   const employeesQuery = useQuery<EmployeeDto[]>({
     queryKey: ['employees'],
     queryFn: async () => {
-      const res = await apiClient.get<EmployeeDto[]>('/employee');
-      return res.data;
+      const res = await apiClient.get<ApiResponse<PagedResult<EmployeeDto>>>('/employee?page=1&pageSize=100');
+      return res.data.data.items;
     },
   });
 
   const createDeveloperMutation = useMutation({
     mutationFn: async (dto: CreateDeveloperDto) => {
-      const res = await apiClient.post<EmployeeDto>('/employee/developer', dto);
-      return res.data;
+      const res = await apiClient.post<ApiResponse<EmployeeDto>>('/employee/developer', dto);
+      return res.data.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['employees'] });
@@ -35,8 +37,8 @@ export function useEmployees() {
 
   const createQAMutation = useMutation({
     mutationFn: async (dto: CreateQADto) => {
-      const res = await apiClient.post<EmployeeDto>('/employee/qa', dto);
-      return res.data;
+      const res = await apiClient.post<ApiResponse<EmployeeDto>>('/employee/qa', dto);
+      return res.data.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['employees'] });
@@ -45,8 +47,8 @@ export function useEmployees() {
 
   const createManagerMutation = useMutation({
     mutationFn: async (dto: CreateManagerDto) => {
-      const res = await apiClient.post<EmployeeDto>('/employee/manager', dto);
-      return res.data;
+      const res = await apiClient.post<ApiResponse<EmployeeDto>>('/employee/manager', dto);
+      return res.data.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['employees'] });
@@ -84,14 +86,14 @@ export function useEmployees() {
     mutationFn: async ({ file, dryRun }: { file: File; dryRun: boolean }) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await apiClient.post<ExcelImportResultDto>(
+      const res = await apiClient.post<ApiResponse<ExcelImportResultDto>>(
         `/employee/import-excel?dryRun=${dryRun}`,
         formData,
         {
           headers: { 'Content-Type': 'multipart/form-data' },
         }
       );
-      return res.data;
+      return res.data.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['employees'] });

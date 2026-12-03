@@ -1,4 +1,5 @@
 using ManagerAttendance.Models;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace ManagerAttendance.Repositories;
@@ -10,15 +11,18 @@ public class UnitOfWork : IUnitOfWork
 
     public IEmployeeRepository Employees { get; }
     public IAttendanceRepository AttendanceRecords { get; }
+    public IRefreshTokenRepository RefreshTokens { get; }
 
     public UnitOfWork(
         ApplicationDbContext context,
         IEmployeeRepository employees,
-        IAttendanceRepository attendanceRecords)
+        IAttendanceRepository attendanceRecords,
+        IRefreshTokenRepository refreshTokens)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
         Employees = employees ?? throw new ArgumentNullException(nameof(employees));
         AttendanceRecords = attendanceRecords ?? throw new ArgumentNullException(nameof(attendanceRecords));
+        RefreshTokens = refreshTokens ?? throw new ArgumentNullException(nameof(refreshTokens));
     }
 
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
@@ -28,7 +32,7 @@ public class UnitOfWork : IUnitOfWork
 
     public async Task BeginTransactionAsync(CancellationToken cancellationToken = default)
     {
-        if (_currentTransaction != null) return;
+        if (_currentTransaction != null || !_context.Database.IsRelational()) return;
         _currentTransaction = await _context.Database.BeginTransactionAsync(cancellationToken);
     }
 
@@ -74,6 +78,45 @@ public class UnitOfWork : IUnitOfWork
                 _currentTransaction = null;
             }
         }
+    }
+
+    public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken = default)
+    {
+        await ExecuteInTransactionAsync(async ct =>
+        {
+            await operation(ct);
+            return true;
+        }, cancellationToken);
+    }
+
+    public async Task<TResult> ExecuteInTransactionAsync<TResult>(Func<CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken = default)
+    {
+        if (!_context.Database.IsRelational() || _currentTransaction != null)
+        {
+            return await operation(cancellationToken);
+        }
+
+        var strategy = _context.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+            _currentTransaction = transaction;
+            try
+            {
+                var result = await operation(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return result;
+            }
+            catch
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                throw;
+            }
+            finally
+            {
+                _currentTransaction = null;
+            }
+        });
     }
 
     public void Dispose()

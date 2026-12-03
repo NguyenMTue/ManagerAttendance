@@ -28,6 +28,7 @@ apiClient.interceptors.response.use(
     if (error.response && error.response.status === 401) {
       if (typeof window !== 'undefined') {
         localStorage.removeItem('jwt_token');
+        localStorage.removeItem('refresh_token');
         localStorage.removeItem('user_info');
         if (!window.location.pathname.startsWith('/login')) {
           window.location.href = '/login';

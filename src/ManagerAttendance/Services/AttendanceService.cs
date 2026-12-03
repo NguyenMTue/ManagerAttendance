@@ -29,6 +29,21 @@ public class AttendanceService : IAttendanceService
         return _mapper.Map<IEnumerable<AttendanceRecordDto>>(records);
     }
 
+    public async Task<PagedResult<AttendanceRecordDto>> GetPagedAttendanceAsync(AttendanceQueryParameters queryParams, CancellationToken cancellationToken = default)
+    {
+        var page = Math.Max(1, queryParams.Page);
+        var pageSize = Math.Clamp(queryParams.PageSize, 1, 100);
+        var (items, totalCount) = await _unitOfWork.AttendanceRecords.GetPagedAttendanceAsync(queryParams, cancellationToken);
+
+        return new PagedResult<AttendanceRecordDto>
+        {
+            Items = _mapper.Map<List<AttendanceRecordDto>>(items),
+            Page = page,
+            PageSize = pageSize,
+            TotalCount = totalCount
+        };
+    }
+
     public async Task<AttendanceRecordDto?> GetAttendanceByIdAsync(int id)
     {
         var record = await _unitOfWork.AttendanceRecords.GetByIdAsync(id);

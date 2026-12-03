@@ -1,3 +1,4 @@
+using ManagerAttendance.DTOs;
 using ManagerAttendance.Enums;
 using ManagerAttendance.Models;
 
@@ -6,6 +7,7 @@ namespace ManagerAttendance.Repositories;
 public interface IEmployeeRepository : IGenericRepository<Employee>
 {
     Task<IEnumerable<Employee>> GetEmployeesWithDetailsAsync(bool trackChanges = false, CancellationToken cancellationToken = default);
+    Task<(IReadOnlyList<Employee> Items, int TotalCount)> GetPagedEmployeesAsync(EmployeeQueryParameters queryParams, CancellationToken cancellationToken = default);
     Task<Employee?> GetEmployeeWithDetailsByIdAsync(int id, bool trackChanges = false, CancellationToken cancellationToken = default);
     Task<Employee?> GetByUserIdAsync(string userId, bool trackChanges = false, CancellationToken cancellationToken = default);
     Task<Employee?> GetByEmailAsync(string email, bool trackChanges = false, CancellationToken cancellationToken = default);

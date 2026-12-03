@@ -1,4 +1,21 @@
-export type RoleType = 'Admin' | 'Manager' | 'Employee';
+export type RoleType = 'Admin' | 'Director' | 'HR' | 'Manager' | 'Employee';
+
+export interface ApiResponse<T> {
+  success: boolean;
+  message: string;
+  data: T;
+  errors?: string[];
+}
+
+export interface PagedResult<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
+  hasPreviousPage: boolean;
+  hasNextPage: boolean;
+}
 
 export type AttendanceStatus = 'Present' | 'Late' | 'Absent';
 
@@ -19,9 +36,12 @@ export interface User {
 
 export interface AuthResponseDto {
   token: string;
+  refreshToken?: string;
   email: string;
   role: string;
+  roles?: string[];
   expiration: string;
+  refreshTokenExpiration?: string;
   userId: string;
   employeeId?: number;
 }

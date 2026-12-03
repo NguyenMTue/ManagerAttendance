@@ -1,3 +1,4 @@
+using ManagerAttendance.Common;
 using ManagerAttendance.DTOs;
 
 namespace ManagerAttendance.Services;
@@ -5,6 +6,7 @@ namespace ManagerAttendance.Services;
 public interface IAttendanceService
 {
     Task<IEnumerable<AttendanceRecordDto>> GetAllAttendanceAsync();
+    Task<PagedResult<AttendanceRecordDto>> GetPagedAttendanceAsync(AttendanceQueryParameters queryParams, CancellationToken cancellationToken = default);
     Task<AttendanceRecordDto?> GetAttendanceByIdAsync(int id);
     Task<IEnumerable<AttendanceRecordDto>> GetAttendanceByEmployeeIdAsync(int employeeId);
     Task<AttendanceRecordDto> CheckInAsync(CheckInDto dto);
