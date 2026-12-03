@@ -1,3 +1,4 @@
+using ManagerAttendance.Common;
 using ManagerAttendance.DTOs;
 
 namespace ManagerAttendance.Services;
@@ -5,6 +6,7 @@ namespace ManagerAttendance.Services;
 public interface IEmployeeService
 {
     Task<IEnumerable<EmployeeDto>> GetAllEmployeesAsync();
+    Task<PagedResult<EmployeeDto>> GetPagedEmployeesAsync(EmployeeQueryParameters queryParams, CancellationToken cancellationToken = default);
     Task<EmployeeDto?> GetEmployeeByIdAsync(int id);
     Task<EmployeeDto> CreateDeveloperAsync(CreateDeveloperDto dto);
     Task<EmployeeDto> CreateQAAsync(CreateQADto dto);

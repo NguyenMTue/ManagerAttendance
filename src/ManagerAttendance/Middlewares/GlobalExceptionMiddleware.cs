@@ -8,11 +8,21 @@ public class GlobalExceptionMiddleware
 {
     private readonly RequestDelegate _next;
     private readonly ILogger<GlobalExceptionMiddleware> _logger;
+    private readonly IHostEnvironment _env;
 
-    public GlobalExceptionMiddleware(RequestDelegate next, ILogger<GlobalExceptionMiddleware> logger)
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    public GlobalExceptionMiddleware(
+        RequestDelegate next,
+        ILogger<GlobalExceptionMiddleware> logger,
+        IHostEnvironment env)
     {
         _next = next;
         _logger = logger;
+        _env = env;
     }
 
     public async Task InvokeAsync(HttpContext httpContext)
@@ -23,37 +33,37 @@ public class GlobalExceptionMiddleware
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "An unhandled exception occurred during HTTP request execution.");
+            _logger.LogError(ex, "An unhandled exception occurred during HTTP request execution: {Path}", httpContext.Request.Path);
             await HandleExceptionAsync(httpContext, ex);
         }
     }
 
-    private static Task HandleExceptionAsync(HttpContext context, Exception exception)
+    private Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
         context.Response.ContentType = "application/json";
 
         var statusCode = exception switch
         {
-            ArgumentException or InvalidOperationException => HttpStatusCode.BadRequest,
+            AccountLockedException => HttpStatusCode.Locked,
+            ForbiddenAccessException => HttpStatusCode.Forbidden,
             UnauthorizedAccessException => HttpStatusCode.Unauthorized,
+            ConflictException => HttpStatusCode.Conflict,
             KeyNotFoundException => HttpStatusCode.NotFound,
+            ArgumentException or InvalidOperationException => HttpStatusCode.BadRequest,
             _ => HttpStatusCode.InternalServerError
         };
 
         context.Response.StatusCode = (int)statusCode;
 
-        var response = new ApiResponse<object>
-        {
-            Success = false,
-            Message = exception.Message,
-            Errors = new List<string> { exception.InnerException?.Message ?? exception.Message }
-        };
+        var message = statusCode == HttpStatusCode.InternalServerError && !_env.IsDevelopment()
+            ? "An internal server error occurred."
+            : exception.Message;
 
-        var options = new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-        };
+        var errors = statusCode == HttpStatusCode.InternalServerError && !_env.IsDevelopment()
+            ? null
+            : new List<string> { exception.InnerException?.Message ?? exception.Message };
 
-        return context.Response.WriteAsync(JsonSerializer.Serialize(response, options));
+        var response = ApiResponse<object>.Fail(message, errors);
+        return context.Response.WriteAsync(JsonSerializer.Serialize(response, JsonOptions));
     }
 }

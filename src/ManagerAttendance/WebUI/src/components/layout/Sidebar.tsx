@@ -9,7 +9,11 @@ export default function Sidebar() {
   const pathname = usePathname();
   const { user } = useAuth();
 
-  const isManagerOrAdmin = user?.role === 'Admin' || user?.role === 'Manager';
+  const isManagerOrAdmin =
+    user?.role === 'Admin' ||
+    user?.role === 'Director' ||
+    user?.role === 'HR' ||
+    user?.role === 'Manager';
 
   const navItems = [
     {

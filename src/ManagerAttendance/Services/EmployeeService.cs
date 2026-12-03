@@ -1,5 +1,6 @@
 using AutoMapper;
 using ExcelDataReader;
+using ManagerAttendance.Common;
 using ManagerAttendance.DTOs;
 using ManagerAttendance.Enums;
 using ManagerAttendance.Models;
@@ -33,6 +34,21 @@ public class EmployeeService : IEmployeeService
         return _mapper.Map<IEnumerable<EmployeeDto>>(employees);
     }
 
+    public async Task<PagedResult<EmployeeDto>> GetPagedEmployeesAsync(EmployeeQueryParameters queryParams, CancellationToken cancellationToken = default)
+    {
+        var page = Math.Max(1, queryParams.Page);
+        var pageSize = Math.Clamp(queryParams.PageSize, 1, 100);
+        var (items, totalCount) = await _unitOfWork.Employees.GetPagedEmployeesAsync(queryParams, cancellationToken);
+
+        return new PagedResult<EmployeeDto>
+        {
+            Items = _mapper.Map<List<EmployeeDto>>(items),
+            Page = page,
+            PageSize = pageSize,
+            TotalCount = totalCount
+        };
+    }
+
     public async Task<EmployeeDto?> GetEmployeeByIdAsync(int id)
     {
         var employee = await _unitOfWork.Employees.GetEmployeeWithDetailsByIdAsync(id);
@@ -56,53 +72,88 @@ public class EmployeeService : IEmployeeService
         };
 
         var createRes = await _userManager.CreateAsync(user, defaultPassword);
-        if (createRes.Succeeded)
+        if (!createRes.Succeeded)
         {
-            await _userManager.AddToRoleAsync(user, roleName);
-            return user.Id;
+            var errMsg = string.Join(", ", createRes.Errors.Select(e => e.Description));
+            _logger.LogError("Failed to create IdentityUser for {Email}: {Errors}", email, errMsg);
+            throw new InvalidOperationException($"Failed to create Identity account for '{email}': {errMsg}");
         }
 
-        _logger.LogError("Failed to create IdentityUser for {Email}: {Errors}", email, string.Join(", ", createRes.Errors.Select(e => e.Description)));
-        return Guid.NewGuid().ToString();
+        var roleRes = await _userManager.AddToRoleAsync(user, roleName);
+        if (!roleRes.Succeeded)
+        {
+            var roleErrMsg = string.Join(", ", roleRes.Errors.Select(e => e.Description));
+            _logger.LogError("Failed to assign role {Role} to {Email}: {Errors}", roleName, email, roleErrMsg);
+            throw new InvalidOperationException($"Failed to assign role '{roleName}' to '{email}': {roleErrMsg}");
+        }
+
+        return user.Id;
     }
 
-    public async Task<EmployeeDto> CreateDeveloperAsync(CreateDeveloperDto dto)
+    private async Task<EmployeeDto> CreateEmployeeWithAccountAsync<TEntity>(
+        string email,
+        string userId,
+        string roleName,
+        Func<string, TEntity> createEntity) where TEntity : Employee
     {
-        if (string.IsNullOrWhiteSpace(dto.UserId))
+        var existingEmployee = await _unitOfWork.Employees.GetByEmailAsync(email);
+        if (existingEmployee != null)
         {
-            dto.UserId = await EnsureUserCreatedAsync(dto.Email, "Employee");
+            throw new ConflictException($"Employee with email '{email}' already exists.");
         }
-        var developer = _mapper.Map<Developer>(dto);
-        await _unitOfWork.Employees.AddAsync(developer);
-        await _unitOfWork.SaveChangesAsync();
-        _logger.LogInformation("Created Developer employee with Id: {Id}", developer.Id);
-        return _mapper.Map<EmployeeDto>(developer);
+
+        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var resolvedUserId = string.IsNullOrWhiteSpace(userId)
+                ? await EnsureUserCreatedAsync(email, roleName)
+                : userId;
+
+            var entity = createEntity(resolvedUserId);
+            await _unitOfWork.Employees.AddAsync(entity, ct);
+            await _unitOfWork.SaveChangesAsync(ct);
+
+            _logger.LogInformation("Created {EmployeeType} employee with Id: {Id}", typeof(TEntity).Name, entity.Id);
+            return _mapper.Map<EmployeeDto>(entity);
+        });
     }
 
-    public async Task<EmployeeDto> CreateQAAsync(CreateQADto dto)
+    public Task<EmployeeDto> CreateDeveloperAsync(CreateDeveloperDto dto)
     {
-        if (string.IsNullOrWhiteSpace(dto.UserId))
-        {
-            dto.UserId = await EnsureUserCreatedAsync(dto.Email, "Employee");
-        }
-        var qa = _mapper.Map<QA>(dto);
-        await _unitOfWork.Employees.AddAsync(qa);
-        await _unitOfWork.SaveChangesAsync();
-        _logger.LogInformation("Created QA employee with Id: {Id}", qa.Id);
-        return _mapper.Map<EmployeeDto>(qa);
+        return CreateEmployeeWithAccountAsync(
+            dto.Email,
+            dto.UserId,
+            AppRoles.Employee,
+            resolvedUserId =>
+            {
+                dto.UserId = resolvedUserId;
+                return _mapper.Map<Developer>(dto);
+            });
     }
 
-    public async Task<EmployeeDto> CreateManagerAsync(CreateManagerDto dto)
+    public Task<EmployeeDto> CreateQAAsync(CreateQADto dto)
     {
-        if (string.IsNullOrWhiteSpace(dto.UserId))
-        {
-            dto.UserId = await EnsureUserCreatedAsync(dto.Email, "Manager");
-        }
-        var manager = _mapper.Map<Manager>(dto);
-        await _unitOfWork.Employees.AddAsync(manager);
-        await _unitOfWork.SaveChangesAsync();
-        _logger.LogInformation("Created Manager employee with Id: {Id}", manager.Id);
-        return _mapper.Map<EmployeeDto>(manager);
+        return CreateEmployeeWithAccountAsync(
+            dto.Email,
+            dto.UserId,
+            AppRoles.Employee,
+            resolvedUserId =>
+            {
+                dto.UserId = resolvedUserId;
+                return _mapper.Map<QA>(dto);
+            });
+    }
+
+    public Task<EmployeeDto> CreateManagerAsync(CreateManagerDto dto)
+    {
+        return CreateEmployeeWithAccountAsync(
+            dto.Email,
+            dto.UserId,
+            AppRoles.Manager,
+            resolvedUserId =>
+            {
+                dto.UserId = resolvedUserId;
+                return _mapper.Map<Manager>(dto);
+            });
     }
 
     public async Task<bool> UpdateEmployeeAsync(int id, UpdateEmployeeDto dto)
@@ -175,13 +226,26 @@ public class EmployeeService : IEmployeeService
             return false;
         }
 
-        employee.IsActive = dto.IsActive;
-        employee.UpdatedAt = DateTime.UtcNow;
+        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            employee.IsActive = dto.IsActive;
+            employee.UpdatedAt = DateTime.UtcNow;
 
-        _unitOfWork.Employees.Update(employee);
-        await _unitOfWork.SaveChangesAsync();
-        _logger.LogInformation("Updated status for employee Id {Id}. IsActive: {IsActive}", id, dto.IsActive);
-        return true;
+            _unitOfWork.Employees.Update(employee);
+
+            if (!dto.IsActive && !string.IsNullOrWhiteSpace(employee.UserId))
+            {
+                await _unitOfWork.RefreshTokens.RevokeAllUserTokensAsync(
+                    employee.UserId,
+                    null,
+                    string.IsNullOrWhiteSpace(dto.Reason) ? "Employee deactivated" : dto.Reason,
+                    ct);
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+            _logger.LogInformation("Updated status for employee Id {Id}. IsActive: {IsActive}", id, dto.IsActive);
+            return true;
+        });
     }
 
     public async Task<bool> DeleteEmployeeAsync(int id)
@@ -193,10 +257,37 @@ public class EmployeeService : IEmployeeService
             return false;
         }
 
-        _unitOfWork.Employees.Remove(employee);
-        await _unitOfWork.SaveChangesAsync();
-        _logger.LogInformation("Deleted employee with Id: {Id}", id);
-        return true;
+        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            IdentityUser? linkedUser = null;
+            if (!string.IsNullOrWhiteSpace(employee.UserId))
+            {
+                linkedUser = await _userManager.FindByIdAsync(employee.UserId);
+            }
+            if (linkedUser == null && !string.IsNullOrWhiteSpace(employee.Email))
+            {
+                linkedUser = await _userManager.FindByEmailAsync(employee.Email);
+            }
+
+            _unitOfWork.Employees.Remove(employee);
+            await _unitOfWork.SaveChangesAsync(ct);
+
+            if (linkedUser != null)
+            {
+                await _unitOfWork.RefreshTokens.RevokeAllUserTokensAsync(linkedUser.Id, null, "Employee deleted", ct);
+                await _unitOfWork.SaveChangesAsync(ct);
+
+                var deleteUserResult = await _userManager.DeleteAsync(linkedUser);
+                if (!deleteUserResult.Succeeded)
+                {
+                    var errMsg = string.Join("; ", deleteUserResult.Errors.Select(e => e.Description));
+                    throw new InvalidOperationException($"Failed to delete linked Identity account for employee Id {id}: {errMsg}");
+                }
+            }
+
+            _logger.LogInformation("Deleted employee with Id: {Id} and synchronized Identity account.", id);
+            return true;
+        });
     }
 
     public async Task<ExcelImportResultDto> ImportEmployeesFromExcelAsync(Stream excelStream, bool isDryRun, CancellationToken cancellationToken = default)
@@ -208,7 +299,7 @@ public class EmployeeService : IEmployeeService
             IsDryRun = isDryRun
         };
 
-        var existingEmployees = await _unitOfWork.Employees.GetAllAsync();
+        var existingEmployees = await _unitOfWork.Employees.GetAllAsync(cancellationToken: cancellationToken);
         var existingEmailsInDb = existingEmployees.Select(e => e.Email.ToLowerInvariant()).ToHashSet();
 
         var emailsInFile = new HashSet<string>();
@@ -226,7 +317,6 @@ public class EmployeeService : IEmployeeService
             return result;
         }
 
-        // Header mapping dictionary (colIndex -> HeaderKey)
         var headerMap = new Dictionary<int, string>();
         for (int col = 0; col < reader.FieldCount; col++)
         {
@@ -238,13 +328,12 @@ public class EmployeeService : IEmployeeService
             }
         }
 
-        int rowIndex = 1; // Row 1 was Header
+        int rowIndex = 1;
         while (reader.Read())
         {
             cancellationToken.ThrowIfCancellationRequested();
             rowIndex++;
 
-            // Extract row values into dictionary
             var rowValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             bool hasAnyValue = false;
 
@@ -258,12 +347,11 @@ public class EmployeeService : IEmployeeService
                 }
             }
 
-            if (!hasAnyValue) continue; // Skip completely empty rows
+            if (!hasAnyValue) continue;
 
             result.TotalRows++;
             var rowErrors = new List<ExcelRowErrorDto>();
 
-            // 1. Validate FirstName & LastName
             rowValues.TryGetValue("FirstName", out var firstName);
             rowValues.TryGetValue("LastName", out var lastName);
 
@@ -276,7 +364,6 @@ public class EmployeeService : IEmployeeService
                 rowErrors.Add(new ExcelRowErrorDto { RowIndex = rowIndex, FieldName = "LastName", ErrorMessage = "Tên không được để trống." });
             }
 
-            // 2. Validate Email
             rowValues.TryGetValue("Email", out var email);
             email = email?.Trim();
             if (string.IsNullOrWhiteSpace(email))
@@ -286,7 +373,7 @@ public class EmployeeService : IEmployeeService
             else
             {
                 var lowerEmail = email.ToLowerInvariant();
-                if (!email.Contains("@") || !email.Contains("."))
+                if (!email.Contains('@') || !email.Contains('.'))
                 {
                     rowErrors.Add(new ExcelRowErrorDto { RowIndex = rowIndex, FieldName = "Email", ErrorMessage = "Email không hợp lệ.", RawData = email });
                 }
@@ -304,7 +391,6 @@ public class EmployeeService : IEmployeeService
                 }
             }
 
-            // 3. Validate Password (Default to Employee123! if empty/missing)
             rowValues.TryGetValue("Password", out var password);
             password = password?.Trim();
             if (string.IsNullOrWhiteSpace(password))
@@ -316,28 +402,24 @@ public class EmployeeService : IEmployeeService
                 rowErrors.Add(new ExcelRowErrorDto { RowIndex = rowIndex, FieldName = "Password", ErrorMessage = "Mật khẩu phải có ít nhất 6 ký tự.", RawData = password });
             }
 
-            // 4. Validate Gender
             rowValues.TryGetValue("Gender", out var genderStr);
             if (!TryParseGender(genderStr, out GenderType gender))
             {
                 rowErrors.Add(new ExcelRowErrorDto { RowIndex = rowIndex, FieldName = "Gender", ErrorMessage = $"Giới tính '{genderStr}' không hợp lệ (hợp lệ: Male, Female, Other).", RawData = genderStr ?? string.Empty });
             }
 
-            // 5. Validate Department
             rowValues.TryGetValue("Department", out var deptStr);
             if (!TryParseDepartment(deptStr, out DepartmentType dept))
             {
                 rowErrors.Add(new ExcelRowErrorDto { RowIndex = rowIndex, FieldName = "Department", ErrorMessage = $"Phòng ban '{deptStr}' không hợp lệ.", RawData = deptStr ?? string.Empty });
             }
 
-            // 6. Validate Band
             rowValues.TryGetValue("Band", out var bandStr);
             if (!TryParseBand(bandStr, out BandType band))
             {
                 rowErrors.Add(new ExcelRowErrorDto { RowIndex = rowIndex, FieldName = "Band", ErrorMessage = $"Cấp bậc '{bandStr}' không hợp lệ.", RawData = bandStr ?? string.Empty });
             }
 
-            // 7. Validate EmployeeType
             rowValues.TryGetValue("EmployeeType", out var empType);
             if (string.IsNullOrWhiteSpace(empType))
             {
@@ -350,9 +432,8 @@ public class EmployeeService : IEmployeeService
                 continue;
             }
 
-            // Create Entity based on EmployeeType
             Employee entity;
-            string roleName = "Employee";
+            string roleName = AppRoles.Employee;
 
             var empTypeLower = empType!.Trim().ToLowerInvariant();
             if (empTypeLower == "developer" || empTypeLower == "dev")
@@ -403,7 +484,7 @@ public class EmployeeService : IEmployeeService
                     mgrType = ManagerType.Technical;
                 }
 
-                roleName = "Manager";
+                roleName = AppRoles.Manager;
                 entity = new Manager
                 {
                     FirstName = firstName!,
@@ -442,50 +523,30 @@ public class EmployeeService : IEmployeeService
             return result;
         }
 
-        // If not dry-run, save valid entities to Database asynchronously
-        foreach (var item in validEntities)
+        if (validEntities.Any())
         {
-            var existingUser = await _userManager.FindByEmailAsync(item.Entity.Email);
-            if (existingUser != null)
+            var importedDtos = await _unitOfWork.ExecuteInTransactionAsync(async ct =>
             {
-                item.Entity.UserId = existingUser.Id;
-                await _unitOfWork.Employees.AddAsync(item.Entity);
-                result.ImportedEmployees.Add(_mapper.Map<EmployeeDto>(item.Entity));
-            }
-            else
-            {
-                var user = new IdentityUser
+                var dtos = new List<EmployeeDto>();
+                foreach (var item in validEntities)
                 {
-                    UserName = item.Entity.Email,
-                    Email = item.Entity.Email,
-                    EmailConfirmed = true
-                };
-
-                var createRes = await _userManager.CreateAsync(user, item.Password);
-                if (createRes.Succeeded)
-                {
-                    await _userManager.AddToRoleAsync(user, item.Role);
-                    item.Entity.UserId = user.Id;
-                    await _unitOfWork.Employees.AddAsync(item.Entity);
-                    result.ImportedEmployees.Add(_mapper.Map<EmployeeDto>(item.Entity));
+                    ct.ThrowIfCancellationRequested();
+                    item.Entity.UserId = await EnsureUserCreatedAsync(item.Entity.Email, item.Role, item.Password);
+                    await _unitOfWork.Employees.AddAsync(item.Entity, ct);
                 }
-                else
-                {
-                    var errStr = string.Join("; ", createRes.Errors.Select(e => e.Description));
-                    result.Errors.Add(new ExcelRowErrorDto
-                    {
-                        RowIndex = 0,
-                        FieldName = "IdentityUser",
-                        ErrorMessage = $"Không thể tạo tài khoản cho {item.Entity.Email}: {errStr}"
-                    });
-                }
-            }
-        }
 
-        if (result.ImportedEmployees.Any())
-        {
-            await _unitOfWork.SaveChangesAsync();
-            _logger.LogInformation("Successfully bulk imported {Count} employees to database from Excel.", result.ImportedEmployees.Count);
+                await _unitOfWork.SaveChangesAsync(ct);
+
+                foreach (var item in validEntities)
+                {
+                    dtos.Add(_mapper.Map<EmployeeDto>(item.Entity));
+                }
+
+                return dtos;
+            }, cancellationToken);
+
+            result.ImportedEmployees = importedDtos;
+            _logger.LogInformation("Successfully bulk imported {Count} employees to database from Excel in transaction.", result.ImportedEmployees.Count);
         }
 
         return result;
@@ -519,7 +580,7 @@ public class EmployeeService : IEmployeeService
     private static bool TryParseGender(string? val, out GenderType gender)
     {
         gender = GenderType.Male;
-        if (string.IsNullOrWhiteSpace(val)) return true; // default
+        if (string.IsNullOrWhiteSpace(val)) return true;
         if (Enum.TryParse<GenderType>(val, true, out gender)) return true;
 
         var lower = val.Trim().ToLowerInvariant();
@@ -533,7 +594,7 @@ public class EmployeeService : IEmployeeService
     private static bool TryParseDepartment(string? val, out DepartmentType dept)
     {
         dept = DepartmentType.Development;
-        if (string.IsNullOrWhiteSpace(val)) return true; // default
+        if (string.IsNullOrWhiteSpace(val)) return true;
         if (Enum.TryParse<DepartmentType>(val, true, out dept)) return true;
 
         var lower = val.Trim().ToLowerInvariant();
@@ -552,7 +613,7 @@ public class EmployeeService : IEmployeeService
     private static bool TryParseBand(string? val, out BandType band)
     {
         band = BandType.Junior;
-        if (string.IsNullOrWhiteSpace(val)) return true; // default
+        if (string.IsNullOrWhiteSpace(val)) return true;
         if (Enum.TryParse<BandType>(val, true, out band)) return true;
 
         var lower = val.Trim().ToLowerInvariant();
@@ -569,7 +630,7 @@ public class EmployeeService : IEmployeeService
     private static bool TryParseManagerType(string? val, out ManagerType mgrType)
     {
         mgrType = ManagerType.Technical;
-        if (string.IsNullOrWhiteSpace(val)) return true; // default
+        if (string.IsNullOrWhiteSpace(val)) return true;
         if (Enum.TryParse<ManagerType>(val, true, out mgrType)) return true;
 
         var lower = val.Trim().ToLowerInvariant();

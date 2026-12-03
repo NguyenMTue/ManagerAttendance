@@ -2,7 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/axios';
-import { AttendanceRecordDto, CheckInDto, CheckOutDto } from '@/types';
+import { ApiResponse, PagedResult, AttendanceRecordDto, CheckInDto, CheckOutDto } from '@/types';
 
 export function useAttendance() {
   const queryClient = useQueryClient();
@@ -10,23 +10,23 @@ export function useAttendance() {
   const myHistoryQuery = useQuery<AttendanceRecordDto[]>({
     queryKey: ['attendance', 'my-history'],
     queryFn: async () => {
-      const res = await apiClient.get<AttendanceRecordDto[]>('/attendance/my-history');
-      return res.data;
+      const res = await apiClient.get<ApiResponse<AttendanceRecordDto[]>>('/attendance/my-history');
+      return res.data.data;
     },
   });
 
   const allAttendanceQuery = useQuery<AttendanceRecordDto[]>({
     queryKey: ['attendance', 'all'],
     queryFn: async () => {
-      const res = await apiClient.get<AttendanceRecordDto[]>('/attendance');
-      return res.data;
+      const res = await apiClient.get<ApiResponse<PagedResult<AttendanceRecordDto>>>('/attendance?page=1&pageSize=100');
+      return res.data.data.items;
     },
   });
 
   const checkInMutation = useMutation({
     mutationFn: async (dto: CheckInDto) => {
-      const res = await apiClient.post<AttendanceRecordDto>('/attendance/check-in', dto);
-      return res.data;
+      const res = await apiClient.post<ApiResponse<AttendanceRecordDto>>('/attendance/check-in', dto);
+      return res.data.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
@@ -35,8 +35,8 @@ export function useAttendance() {
 
   const checkOutMutation = useMutation({
     mutationFn: async (dto: CheckOutDto) => {
-      const res = await apiClient.post<AttendanceRecordDto>('/attendance/check-out', dto);
-      return res.data;
+      const res = await apiClient.post<ApiResponse<AttendanceRecordDto>>('/attendance/check-out', dto);
+      return res.data.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['attendance'] });

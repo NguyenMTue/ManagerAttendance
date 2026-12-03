@@ -45,6 +45,17 @@ public class AttendanceServiceTests
                 Notes = rec.Notes
             });
 
+        _mapperMock.Setup(m => m.Map<List<AttendanceRecordDto>>(It.IsAny<IEnumerable<AttendanceRecord>>()))
+            .Returns((IEnumerable<AttendanceRecord> src) => src.Select(rec => new AttendanceRecordDto
+            {
+                Id = rec.Id,
+                EmployeeId = rec.EmployeeId,
+                ArrivalTime = rec.ArrivalTime,
+                DepartureTime = rec.DepartureTime,
+                Status = rec.Status.ToString(),
+                Notes = rec.Notes
+            }).ToList());
+
         _attendanceService = new AttendanceService(
             _unitOfWorkMock.Object,
             _mapperMock.Object,
@@ -181,5 +192,31 @@ public class AttendanceServiceTests
         result.ShouldBeNull();
         _attendanceRepoMock.Verify(r => r.Update(It.IsAny<AttendanceRecord>()), Times.Never);
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(default), Times.Never);
+    }
+
+    [Test]
+    public async Task GetPagedAttendanceAsync_ShouldReturnPagedResult()
+    {
+        // Arrange
+        var queryParams = new AttendanceQueryParameters { Page = 1, PageSize = 10 };
+        IReadOnlyList<AttendanceRecord> items = new List<AttendanceRecord>
+        {
+            new AttendanceRecord { Id = 1, EmployeeId = 2, ArrivalTime = DateTime.UtcNow, Status = AttendanceStatus.Present }
+        };
+
+        _attendanceRepoMock.Setup(r => r.GetPagedAttendanceAsync(queryParams, default))
+            .ReturnsAsync((items, 1));
+
+        // Act
+        var result = await _attendanceService.GetPagedAttendanceAsync(queryParams);
+
+        // Assert
+        result.Page.ShouldBe(1);
+        result.PageSize.ShouldBe(10);
+        result.TotalCount.ShouldBe(1);
+        result.TotalPages.ShouldBe(1);
+        result.HasPreviousPage.ShouldBeFalse();
+        result.HasNextPage.ShouldBeFalse();
+        result.Items.Count.ShouldBe(1);
     }
 }

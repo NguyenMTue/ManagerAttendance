@@ -1,5 +1,6 @@
 using ManagerAttendance.Common;
 using ManagerAttendance.DTOs;
+using ManagerAttendance.Repositories;
 using ManagerAttendance.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -13,212 +14,174 @@ namespace ManagerAttendance.Controllers;
 public class EmployeeController : ControllerBase
 {
     private readonly IEmployeeService _employeeService;
+    private readonly IUnitOfWork _unitOfWork;
 
-    public EmployeeController(IEmployeeService employeeService)
+    public EmployeeController(IEmployeeService employeeService, IUnitOfWork unitOfWork)
     {
         _employeeService = employeeService;
+        _unitOfWork = unitOfWork;
     }
 
-    /// <summary>
-    /// Get all employees (Admin & Manager only)
-    /// </summary>
     [HttpGet]
-    [Authorize(Roles = "Admin,Manager")]
-    [SwaggerOperation(Summary = "Get All Employees", Description = "Retrieves all employees with detailed attendance records.")]
-    [ProducesResponseType(typeof(IEnumerable<EmployeeDto>), StatusCodes.Status200OK)]
+    [Authorize(Policy = AuthorizationPolicies.RequireManagement)]
+    [SwaggerOperation(Summary = "Get All Employees (Paged)", Description = "Retrieves employees with pagination, filtering, and sorting.")]
+    [ProducesResponseType(typeof(ApiResponse<PagedResult<EmployeeDto>>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    public async Task<IActionResult> GetAll()
+    public async Task<IActionResult> GetAll([FromQuery] EmployeeQueryParameters queryParams, CancellationToken cancellationToken)
     {
-        var employees = await _employeeService.GetAllEmployeesAsync();
-        return Ok(employees);
+        var result = await _employeeService.GetPagedEmployeesAsync(queryParams, cancellationToken);
+        return Ok(ApiResponse<PagedResult<EmployeeDto>>.Ok(result, "Employees retrieved successfully."));
     }
 
-    /// <summary>
-    /// Get employee by ID
-    /// </summary>
-    /// <param name="id">Employee ID</param>
     [HttpGet("{id}")]
     [Authorize]
-    [SwaggerOperation(Summary = "Get Employee by ID", Description = "Retrieves a single employee by unique identifier.")]
-    [ProducesResponseType(typeof(EmployeeDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [SwaggerOperation(Summary = "Get Employee by ID", Description = "Retrieves an employee by ID. Non-management users can only access their own profile.")]
+    [ProducesResponseType(typeof(ApiResponse<EmployeeDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<IActionResult> GetById(int id)
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetById(int id, CancellationToken cancellationToken)
     {
+        if (!User.IsPrivilegedViewer())
+        {
+            var currentEmpId = await User.ResolveEmployeeIdAsync(_unitOfWork, cancellationToken);
+            if (!currentEmpId.HasValue || currentEmpId.Value != id)
+            {
+                return Forbid();
+            }
+        }
+
         var employee = await _employeeService.GetEmployeeByIdAsync(id);
         if (employee == null)
         {
-            return NotFound(new { message = $"Employee with Id {id} not found." });
+            return NotFound(ApiResponse<object>.Fail($"Employee with Id {id} not found."));
         }
 
-        return Ok(employee);
+        return Ok(ApiResponse<EmployeeDto>.Ok(employee, "Employee retrieved successfully."));
     }
 
-    /// <summary>
-    /// Create Developer Employee (Admin & Manager only)
-    /// </summary>
     [HttpPost("developer")]
-    [Authorize(Roles = "Admin,Manager")]
-    [ValidationFilter]
+    [Authorize(Policy = AuthorizationPolicies.CanManageEmployees)]
     [SwaggerOperation(Summary = "Create Developer Employee", Description = "Creates a new Developer employee using TPH inheritance.")]
-    [ProducesResponseType(typeof(EmployeeDto), StatusCodes.Status201Created)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<EmployeeDto>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CreateDeveloper([FromBody] CreateDeveloperDto dto)
     {
         var result = await _employeeService.CreateDeveloperAsync(dto);
-        return CreatedAtAction(nameof(GetById), new { id = result.Id }, result);
+        return CreatedAtAction(nameof(GetById), new { id = result.Id }, ApiResponse<EmployeeDto>.Ok(result, "Developer created successfully."));
     }
 
-    /// <summary>
-    /// Create QA Employee (Admin & Manager only)
-    /// </summary>
     [HttpPost("qa")]
-    [Authorize(Roles = "Admin,Manager")]
-    [ValidationFilter]
+    [Authorize(Policy = AuthorizationPolicies.CanManageEmployees)]
     [SwaggerOperation(Summary = "Create QA Employee", Description = "Creates a new QA employee using TPH inheritance.")]
-    [ProducesResponseType(typeof(EmployeeDto), StatusCodes.Status201Created)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<EmployeeDto>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CreateQA([FromBody] CreateQADto dto)
     {
         var result = await _employeeService.CreateQAAsync(dto);
-        return CreatedAtAction(nameof(GetById), new { id = result.Id }, result);
+        return CreatedAtAction(nameof(GetById), new { id = result.Id }, ApiResponse<EmployeeDto>.Ok(result, "QA employee created successfully."));
     }
 
-    /// <summary>
-    /// Create Manager Employee (Admin & Manager only)
-    /// </summary>
     [HttpPost("manager")]
-    [Authorize(Roles = "Admin,Manager")]
-    [ValidationFilter]
+    [Authorize(Policy = AuthorizationPolicies.CanManageEmployees)]
     [SwaggerOperation(Summary = "Create Manager Employee", Description = "Creates a new Manager employee using TPH inheritance.")]
-    [ProducesResponseType(typeof(EmployeeDto), StatusCodes.Status201Created)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<EmployeeDto>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CreateManager([FromBody] CreateManagerDto dto)
     {
         var result = await _employeeService.CreateManagerAsync(dto);
-        return CreatedAtAction(nameof(GetById), new { id = result.Id }, result);
+        return CreatedAtAction(nameof(GetById), new { id = result.Id }, ApiResponse<EmployeeDto>.Ok(result, "Manager created successfully."));
     }
 
-    /// <summary>
-    /// Update Employee Info (Admin & Manager only)
-    /// </summary>
     [HttpPut("{id}")]
-    [Authorize(Roles = "Admin,Manager")]
-    [ValidationFilter]
+    [Authorize(Policy = AuthorizationPolicies.CanManageEmployees)]
     [SwaggerOperation(Summary = "Update Employee", Description = "Updates employee information by ID.")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Update(int id, [FromBody] UpdateEmployeeDto dto)
     {
         var success = await _employeeService.UpdateEmployeeAsync(id, dto);
         if (!success)
         {
-            return NotFound(new { message = $"Employee with Id {id} not found." });
+            return NotFound(ApiResponse<object>.Fail($"Employee with Id {id} not found."));
         }
 
-        return NoContent();
+        return Ok(ApiResponse<object>.Ok(new { id }, "Employee updated successfully."));
     }
 
-    /// <summary>
-    /// Promote Employee Band & Department (Admin & Manager only)
-    /// </summary>
     [HttpPut("{id}/promote")]
-    [Authorize(Roles = "Admin,Manager")]
-    [ValidationFilter]
+    [Authorize(Policy = AuthorizationPolicies.CanManageEmployees)]
     [SwaggerOperation(Summary = "Promote Employee", Description = "Promotes employee band level and optional department.")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Promote(int id, [FromBody] PromoteEmployeeDto dto)
     {
         var success = await _employeeService.PromoteEmployeeAsync(id, dto);
         if (!success)
         {
-            return NotFound(new { message = $"Employee with Id {id} not found." });
+            return NotFound(ApiResponse<object>.Fail($"Employee with Id {id} not found."));
         }
 
-        return NoContent();
+        return Ok(ApiResponse<object>.Ok(new { id }, "Employee promoted successfully."));
     }
 
-    /// <summary>
-    /// Update Employee Active Status (Activate / Deactivate / Terminate) (Admin & Manager only)
-    /// </summary>
     [HttpPut("{id}/status")]
-    [Authorize(Roles = "Admin,Manager")]
-    [ValidationFilter]
-    [SwaggerOperation(Summary = "Update Employee Active Status", Description = "Updates active status for employee (e.g. Terminated/Resigned).")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [Authorize(Policy = AuthorizationPolicies.CanManageEmployees)]
+    [SwaggerOperation(Summary = "Update Employee Active Status", Description = "Updates active status for employee and revokes sessions when deactivated.")]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateStatus(int id, [FromBody] UpdateEmployeeStatusDto dto)
     {
         var success = await _employeeService.UpdateEmployeeStatusAsync(id, dto);
         if (!success)
         {
-            return NotFound(new { message = $"Employee with Id {id} not found." });
+            return NotFound(ApiResponse<object>.Fail($"Employee with Id {id} not found."));
         }
 
-        return NoContent();
+        return Ok(ApiResponse<object>.Ok(new { id, dto.IsActive }, "Employee status updated successfully."));
     }
 
-    /// <summary>
-    /// Delete Employee (Admin only)
-    /// </summary>
     [HttpDelete("{id}")]
-    [Authorize(Roles = "Admin")]
-    [SwaggerOperation(Summary = "Delete Employee", Description = "Deletes an employee record by ID.")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [Authorize(Policy = AuthorizationPolicies.RequireAdmin)]
+    [SwaggerOperation(Summary = "Delete Employee", Description = "Deletes an employee record and linked Identity user atomically.")]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Delete(int id)
     {
         var success = await _employeeService.DeleteEmployeeAsync(id);
         if (!success)
         {
-            return NotFound(new { message = $"Employee with Id {id} not found." });
+            return NotFound(ApiResponse<object>.Fail($"Employee with Id {id} not found."));
         }
 
-        return NoContent();
+        return Ok(ApiResponse<object>.Ok(new { id }, "Employee deleted successfully."));
     }
 
-    /// <summary>
-    /// Bulk Import Employees from Excel file (.xlsx) with Dry-Run mode (Admin & Manager only)
-    /// </summary>
     [HttpPost("import-excel")]
-    [Authorize(Roles = "Admin,Manager")]
-    [SwaggerOperation(Summary = "Bulk Import Employees from Excel", Description = "Uploads an Excel file (.xlsx) to bulk create employees. Supports dry-run validation mode.")]
+    [Authorize(Policy = AuthorizationPolicies.CanManageEmployees)]
+    [SwaggerOperation(Summary = "Bulk Import Employees from Excel", Description = "Uploads an Excel file (.xlsx) to bulk create employees in a database transaction. Supports dry-run validation mode.")]
     [Consumes("multipart/form-data")]
-    [ProducesResponseType(typeof(ExcelImportResultDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<ExcelImportResultDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ImportExcel(IFormFile file, [FromQuery] bool dryRun = false, CancellationToken cancellationToken = default)
     {
         if (file == null || file.Length == 0)
         {
-            return BadRequest(new { message = "Vui lòng chọn file Excel (.xlsx) để tải lên." });
+            return BadRequest(ApiResponse<object>.Fail("Vui lòng chọn file Excel (.xlsx) để tải lên."));
         }
 
         var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
         if (extension != ".xlsx" && extension != ".xls")
         {
-            return BadRequest(new { message = "Chỉ chấp nhận định dạng file Excel (.xlsx, .xls)." });
+            return BadRequest(ApiResponse<object>.Fail("Chỉ chấp nhận định dạng file Excel (.xlsx, .xls)."));
         }
 
         using var stream = file.OpenReadStream();
         var result = await _employeeService.ImportEmployeesFromExcelAsync(stream, dryRun, cancellationToken);
-        return Ok(result);
+        return Ok(ApiResponse<ExcelImportResultDto>.Ok(result, dryRun ? "Dry-run validation completed." : "Excel import completed."));
     }
 }

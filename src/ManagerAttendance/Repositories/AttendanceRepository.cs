@@ -1,4 +1,5 @@
 using ManagerAttendance.Common;
+using ManagerAttendance.DTOs;
 using ManagerAttendance.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -15,8 +16,8 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
         var query = _dbSet.Include(a => a.Employee)
                           .Where(a => a.EmployeeId == employeeId)
                           .OrderByDescending(a => a.ArrivalTime);
-        return trackChanges 
-            ? await query.ToListAsync(cancellationToken) 
+        return trackChanges
+            ? await query.ToListAsync(cancellationToken)
             : await query.AsNoTracking().ToListAsync(cancellationToken);
     }
 
@@ -27,8 +28,8 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
         var query = _dbSet.Include(a => a.Employee)
                           .Where(a => a.ArrivalTime >= startUtc && a.ArrivalTime <= endUtc)
                           .OrderByDescending(a => a.ArrivalTime);
-        return trackChanges 
-            ? await query.ToListAsync(cancellationToken) 
+        return trackChanges
+            ? await query.ToListAsync(cancellationToken)
             : await query.AsNoTracking().ToListAsync(cancellationToken);
     }
 
@@ -37,8 +38,8 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
         var todayStartUtc = TimeZoneHelper.GetTodayStartUtcInVietnam();
         var todayEndUtc = todayStartUtc.AddDays(1);
         var query = _dbSet.Where(a => a.EmployeeId == employeeId && a.ArrivalTime >= todayStartUtc && a.ArrivalTime < todayEndUtc);
-        return trackChanges 
-            ? await query.FirstOrDefaultAsync(cancellationToken) 
+        return trackChanges
+            ? await query.FirstOrDefaultAsync(cancellationToken)
             : await query.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -53,8 +54,78 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
 
         query = query.OrderByDescending(a => a.ArrivalTime);
 
-        return trackChanges 
-            ? await query.ToListAsync(cancellationToken) 
+        return trackChanges
+            ? await query.ToListAsync(cancellationToken)
             : await query.AsNoTracking().ToListAsync(cancellationToken);
+    }
+
+    public async Task<(IReadOnlyList<AttendanceRecord> Items, int TotalCount)> GetPagedAttendanceAsync(AttendanceQueryParameters queryParams, CancellationToken cancellationToken = default)
+    {
+        var page = Math.Max(1, queryParams.Page);
+        var pageSize = Math.Clamp(queryParams.PageSize, 1, 100);
+
+        var query = _dbSet.AsNoTracking().Include(a => a.Employee).AsQueryable();
+
+        if (queryParams.EmployeeId.HasValue)
+        {
+            var employeeId = queryParams.EmployeeId.Value;
+            query = query.Where(a => a.EmployeeId == employeeId);
+        }
+
+        if (queryParams.Status.HasValue)
+        {
+            var status = queryParams.Status.Value;
+            query = query.Where(a => a.Status == status);
+        }
+
+        if (queryParams.FromDate.HasValue)
+        {
+            var (startUtc, _) = TimeZoneHelper.GetDayRangeUtcInVietnam(queryParams.FromDate.Value);
+            query = query.Where(a => a.ArrivalTime >= startUtc);
+        }
+
+        if (queryParams.ToDate.HasValue)
+        {
+            var (_, endUtc) = TimeZoneHelper.GetDayRangeUtcInVietnam(queryParams.ToDate.Value);
+            query = query.Where(a => a.ArrivalTime < endUtc);
+        }
+
+        if (!string.IsNullOrWhiteSpace(queryParams.Search))
+        {
+            var search = queryParams.Search.Trim().ToLower();
+            query = query.Where(a =>
+                (a.Employee != null && (
+                    a.Employee.FirstName.ToLower().Contains(search) ||
+                    a.Employee.LastName.ToLower().Contains(search) ||
+                    a.Employee.Email.ToLower().Contains(search))) ||
+                (a.Notes != null && a.Notes.ToLower().Contains(search)));
+        }
+
+        var isAscending = string.Equals(queryParams.SortOrder, "asc", StringComparison.OrdinalIgnoreCase);
+        var sortBy = queryParams.SortBy?.Trim().ToLowerInvariant() ?? "arrivaltime";
+
+        query = (sortBy, isAscending) switch
+        {
+            ("id", true) => query.OrderBy(a => a.Id),
+            ("id", false) => query.OrderByDescending(a => a.Id),
+            ("departuretime", true) => query.OrderBy(a => a.DepartureTime).ThenBy(a => a.Id),
+            ("departuretime", false) => query.OrderByDescending(a => a.DepartureTime).ThenByDescending(a => a.Id),
+            ("status", true) => query.OrderBy(a => a.Status).ThenBy(a => a.Id),
+            ("status", false) => query.OrderByDescending(a => a.Status).ThenByDescending(a => a.Id),
+            ("employeename", true) => query.OrderBy(a => a.Employee != null ? a.Employee.FirstName : string.Empty).ThenBy(a => a.Employee != null ? a.Employee.LastName : string.Empty),
+            ("employeename", false) => query.OrderByDescending(a => a.Employee != null ? a.Employee.FirstName : string.Empty).ThenByDescending(a => a.Employee != null ? a.Employee.LastName : string.Empty),
+            ("createdat", true) => query.OrderBy(a => a.CreatedAt),
+            ("createdat", false) => query.OrderByDescending(a => a.CreatedAt),
+            (_, true) => query.OrderBy(a => a.ArrivalTime).ThenBy(a => a.Id),
+            _ => query.OrderByDescending(a => a.ArrivalTime).ThenByDescending(a => a.Id)
+        };
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var items = await query
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+
+        return (items, totalCount);
     }
 }

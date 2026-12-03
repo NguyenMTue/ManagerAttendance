@@ -9,7 +9,13 @@ public class ValidationFilterAttribute : ActionFilterAttribute
     {
         if (!context.ModelState.IsValid)
         {
-            context.Result = new BadRequestObjectResult(context.ModelState);
+            var errors = context.ModelState.Values
+                .SelectMany(v => v.Errors)
+                .Select(e => string.IsNullOrWhiteSpace(e.ErrorMessage) ? "Invalid input." : e.ErrorMessage)
+                .Distinct()
+                .ToList();
+
+            context.Result = new BadRequestObjectResult(ApiResponse<object>.Fail("Validation failed.", errors));
         }
     }
 }

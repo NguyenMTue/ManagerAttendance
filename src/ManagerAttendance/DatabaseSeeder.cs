@@ -1,3 +1,4 @@
+using ManagerAttendance.Common;
 using ManagerAttendance.Enums;
 using ManagerAttendance.Models;
 using Microsoft.AspNetCore.Identity;
@@ -13,8 +14,7 @@ public static class DatabaseSeeder
         RoleManager<IdentityRole> roleManager)
     {
         // 1. Seed Roles
-        string[] roles = new[] { "Admin", "Manager", "Employee" };
-        foreach (var role in roles)
+        foreach (var role in AppRoles.All)
         {
             if (!await roleManager.RoleExistsAsync(role))
             {
@@ -32,7 +32,33 @@ public static class DatabaseSeeder
             var result = await userManager.CreateAsync(adminUser, "Admin123!");
             if (result.Succeeded)
             {
-                await userManager.AddToRoleAsync(adminUser, "Admin");
+                await userManager.AddToRoleAsync(adminUser, AppRoles.Admin);
+            }
+        }
+
+        // 2.1b Director Role Account
+        var directorEmail = "director@attendance.com";
+        var directorUser = await userManager.FindByEmailAsync(directorEmail);
+        if (directorUser == null)
+        {
+            directorUser = new IdentityUser { UserName = directorEmail, Email = directorEmail, EmailConfirmed = true };
+            var result = await userManager.CreateAsync(directorUser, "Director123!");
+            if (result.Succeeded)
+            {
+                await userManager.AddToRoleAsync(directorUser, AppRoles.Director);
+            }
+        }
+
+        // 2.1c HR Role Account
+        var hrEmail = "hr@attendance.com";
+        var hrUser = await userManager.FindByEmailAsync(hrEmail);
+        if (hrUser == null)
+        {
+            hrUser = new IdentityUser { UserName = hrEmail, Email = hrEmail, EmailConfirmed = true };
+            var result = await userManager.CreateAsync(hrUser, "Hr123456!");
+            if (result.Succeeded)
+            {
+                await userManager.AddToRoleAsync(hrUser, AppRoles.HR);
             }
         }
 
@@ -76,7 +102,44 @@ public static class DatabaseSeeder
             createdUserMap[empSeed.Email] = user;
         }
 
-        // 3. Seed IT Department Employees (Domain Entities)
+        // 3. Seed Executive & HR Employees (Idempotent per email)
+        if (directorUser != null && !await dbContext.Employees.AnyAsync(e => e.Email == directorEmail))
+        {
+            await dbContext.Employees.AddAsync(new Manager
+            {
+                UserId = directorUser.Id,
+                FirstName = "Le",
+                LastName = "Minh Director",
+                Email = directorEmail,
+                Gender = GenderType.Male,
+                Department = DepartmentType.Management,
+                Band = BandType.Principal,
+                IsActive = true,
+                ManagerType = ManagerType.General,
+                ManagedDepartment = "Executive Board"
+            });
+            await dbContext.SaveChangesAsync();
+        }
+
+        if (hrUser != null && !await dbContext.Employees.AnyAsync(e => e.Email == hrEmail))
+        {
+            await dbContext.Employees.AddAsync(new Manager
+            {
+                UserId = hrUser.Id,
+                FirstName = "Nguyen",
+                LastName = "Thi HR",
+                Email = hrEmail,
+                Gender = GenderType.Female,
+                Department = DepartmentType.HR,
+                Band = BandType.Lead,
+                IsActive = true,
+                ManagerType = ManagerType.Operations,
+                ManagedDepartment = "Human Resources"
+            });
+            await dbContext.SaveChangesAsync();
+        }
+
+        // 3.1 Seed IT Department Employees (Domain Entities)
         if (!await dbContext.Employees.AnyAsync(e => e.Department == DepartmentType.IT))
         {
             // Seed IT Manager Entity
