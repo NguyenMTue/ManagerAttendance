@@ -91,24 +91,29 @@ public class OvertimeService : IOvertimeService
         return _mapper.Map<OvertimeRequestDto>(created ?? request);
     }
 
-    public async Task<OvertimeRequestDto> ApproveRequestAsync(int requestId, int approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default)
+    public async Task<OvertimeRequestDto> ApproveRequestAsync(int requestId, int? approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default)
     {
         return await ReviewRequestAsync(requestId, approverEmployeeId, isDirectorOrAdmin, RequestStatus.Approved, dto, cancellationToken);
     }
 
-    public async Task<OvertimeRequestDto> RejectRequestAsync(int requestId, int approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default)
+    public async Task<OvertimeRequestDto> RejectRequestAsync(int requestId, int? approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default)
     {
         return await ReviewRequestAsync(requestId, approverEmployeeId, isDirectorOrAdmin, RequestStatus.Rejected, dto, cancellationToken);
     }
 
     private async Task<OvertimeRequestDto> ReviewRequestAsync(
         int requestId,
-        int approverEmployeeId,
+        int? approverEmployeeId,
         bool isDirectorOrAdmin,
         RequestStatus targetStatus,
         ReviewRequestDto? dto,
         CancellationToken cancellationToken)
     {
+        if (!isDirectorOrAdmin && !approverEmployeeId.HasValue)
+        {
+            throw new ForbiddenAccessException("Approver employee profile is required.");
+        }
+
         var request = await _unitOfWork.Overtime.GetByIdWithDetailsAsync(requestId, trackChanges: true, cancellationToken)
             ?? throw new KeyNotFoundException($"OvertimeRequest with Id {requestId} not found.");
 
@@ -117,7 +122,7 @@ public class OvertimeService : IOvertimeService
             throw new InvalidOperationException($"OvertimeRequest with Id {requestId} cannot be updated from status '{request.Status}'.");
         }
 
-        if (request.EmployeeId == approverEmployeeId && !isDirectorOrAdmin)
+        if (approverEmployeeId.HasValue && request.EmployeeId == approverEmployeeId.Value && !isDirectorOrAdmin)
         {
             throw new ForbiddenAccessException("You cannot review your own overtime request.");
         }

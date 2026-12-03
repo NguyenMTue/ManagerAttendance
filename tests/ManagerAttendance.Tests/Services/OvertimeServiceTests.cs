@@ -120,4 +120,17 @@ public class OvertimeServiceTests
 
         result.Status.ShouldBe(RequestStatus.Cancelled.ToString());
     }
+
+    [Test]
+    public async Task ApproveRequestAsync_WhenAdminHasNoEmployeeProfile_ShouldSucceed()
+    {
+        var request = new OvertimeRequest { Id = 17, EmployeeId = 10, Status = RequestStatus.Pending };
+        _overtimeRepoMock.Setup(r => r.GetByIdWithDetailsAsync(17, true, default)).ReturnsAsync(request);
+        _overtimeRepoMock.Setup(r => r.GetByIdWithDetailsAsync(17, false, default)).ReturnsAsync(request);
+
+        var result = await _overtimeService.ApproveRequestAsync(17, approverEmployeeId: null, isDirectorOrAdmin: true, new ReviewRequestDto { Notes = "Admin approved" });
+
+        result.Status.ShouldBe(RequestStatus.Approved.ToString());
+        result.ApproverId.ShouldBeNull();
+    }
 }

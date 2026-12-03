@@ -100,13 +100,14 @@ public class OvertimeController : ControllerBase
         CancellationToken cancellationToken)
     {
         var approverId = await User.ResolveEmployeeIdAsync(_unitOfWork, cancellationToken);
-        if (!approverId.HasValue)
+        var isAdmin = User.IsInRole(AppRoles.Admin);
+        if (!approverId.HasValue && !isAdmin)
         {
             return BadRequest(ApiResponse<object>.Fail("Không tìm thấy hồ sơ nhân viên của người phê duyệt."));
         }
 
-        var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || User.IsInRole(AppRoles.Admin);
-        var updated = await _overtimeService.ApproveRequestAsync(id, approverId.Value, isDirectorOrAdmin, dto, cancellationToken);
+        var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || isAdmin;
+        var updated = await _overtimeService.ApproveRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken);
         return Ok(ApiResponse<OvertimeRequestDto>.Ok(updated, "Overtime request approved."));
     }
 
@@ -120,13 +121,14 @@ public class OvertimeController : ControllerBase
         CancellationToken cancellationToken)
     {
         var approverId = await User.ResolveEmployeeIdAsync(_unitOfWork, cancellationToken);
-        if (!approverId.HasValue)
+        var isAdmin = User.IsInRole(AppRoles.Admin);
+        if (!approverId.HasValue && !isAdmin)
         {
             return BadRequest(ApiResponse<object>.Fail("Không tìm thấy hồ sơ nhân viên của người phê duyệt."));
         }
 
-        var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || User.IsInRole(AppRoles.Admin);
-        var updated = await _overtimeService.RejectRequestAsync(id, approverId.Value, isDirectorOrAdmin, dto, cancellationToken);
+        var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || isAdmin;
+        var updated = await _overtimeService.RejectRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken);
         return Ok(ApiResponse<OvertimeRequestDto>.Ok(updated, "Overtime request rejected."));
     }
 

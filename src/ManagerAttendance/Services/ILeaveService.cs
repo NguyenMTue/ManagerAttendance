@@ -16,7 +16,7 @@ public interface ILeaveService
     Task<PagedResult<LeaveRequestDto>> GetPagedRequestsAsync(LeaveRequestQueryParameters queryParams, CancellationToken cancellationToken = default);
 
     Task<LeaveRequestDto> CreateRequestAsync(int employeeId, CreateLeaveRequestDto dto, CancellationToken cancellationToken = default);
-    Task<LeaveRequestDto> ApproveRequestAsync(int requestId, int approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default);
-    Task<LeaveRequestDto> RejectRequestAsync(int requestId, int approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default);
+    Task<LeaveRequestDto> ApproveRequestAsync(int requestId, int? approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default);
+    Task<LeaveRequestDto> RejectRequestAsync(int requestId, int? approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default);
     Task<LeaveRequestDto> CancelRequestAsync(int requestId, int callerEmployeeId, bool isPrivilegedAdmin, CancellationToken cancellationToken = default);
 }

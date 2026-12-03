@@ -150,16 +150,8 @@ public class LeaveService : ILeaveService
         }
 
         var holidayDates = await _unitOfWork.Holidays.GetHolidayDatesInRangeAsync(dto.StartDate, dto.EndDate, cancellationToken);
-        decimal totalWorkingDays = 0m;
-        for (var date = dto.StartDate; date <= dto.EndDate; date = date.AddDays(1))
-        {
-            if (date.DayOfWeek != DayOfWeek.Saturday &&
-                date.DayOfWeek != DayOfWeek.Sunday &&
-                !holidayDates.Contains(date))
-            {
-                totalWorkingDays += 1m;
-            }
-        }
+        var daysByYear = CalculateWorkingDaysByYear(dto.StartDate, dto.EndDate, holidayDates);
+        decimal totalWorkingDays = daysByYear.Values.Sum();
 
         if (totalWorkingDays <= 0m)
         {
@@ -174,11 +166,14 @@ public class LeaveService : ILeaveService
 
         if (leaveType.RequiresBalance)
         {
-            var balance = await _unitOfWork.Leave.GetBalanceAsync(employeeId, dto.LeaveTypeId, dto.StartDate.Year, cancellationToken: cancellationToken);
-            var available = balance?.RemainingDays ?? leaveType.DefaultDaysPerYear;
-            if (available < totalWorkingDays)
+            foreach (var (year, days) in daysByYear.OrderBy(kvp => kvp.Key))
             {
-                throw new InvalidOperationException($"Insufficient leave balance. Available: {available} days, Requested: {totalWorkingDays} days.");
+                var balance = await _unitOfWork.Leave.GetBalanceAsync(employeeId, dto.LeaveTypeId, year, cancellationToken: cancellationToken);
+                var available = balance?.RemainingDays ?? leaveType.DefaultDaysPerYear;
+                if (available < days)
+                {
+                    throw new InvalidOperationException($"Insufficient leave balance for {year}. Available: {available} days, Requested: {days} days.");
+                }
             }
         }
 
@@ -203,11 +198,16 @@ public class LeaveService : ILeaveService
 
     public async Task<LeaveRequestDto> ApproveRequestAsync(
         int requestId,
-        int approverEmployeeId,
+        int? approverEmployeeId,
         bool isDirectorOrAdmin,
         ReviewRequestDto? dto = null,
         CancellationToken cancellationToken = default)
     {
+        if (!isDirectorOrAdmin && !approverEmployeeId.HasValue)
+        {
+            throw new ForbiddenAccessException("Approver employee profile is required.");
+        }
+
         var updatedId = await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
             var request = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, trackChanges: true, ct)
@@ -218,7 +218,7 @@ public class LeaveService : ILeaveService
                 throw new InvalidOperationException($"LeaveRequest with Id {requestId} cannot be approved from status '{request.Status}'.");
             }
 
-            if (request.EmployeeId == approverEmployeeId && !isDirectorOrAdmin)
+            if (approverEmployeeId.HasValue && request.EmployeeId == approverEmployeeId.Value && !isDirectorOrAdmin)
             {
                 throw new ForbiddenAccessException("You cannot approve your own leave request.");
             }
@@ -268,30 +268,39 @@ public class LeaveService : ILeaveService
 
             if (leaveType.RequiresBalance)
             {
-                var year = request.StartDate.Year;
-                var balance = await _unitOfWork.Leave.GetBalanceForUpdateAsync(request.EmployeeId, request.LeaveTypeId, year, ct);
-                if (balance == null)
+                var holidayDates = await _unitOfWork.Holidays.GetHolidayDatesInRangeAsync(request.StartDate, request.EndDate, ct);
+                var daysByYear = CalculateWorkingDaysByYear(request.StartDate, request.EndDate, holidayDates);
+                if (daysByYear.Count == 0 || daysByYear.Values.Sum() != request.TotalDays)
                 {
-                    balance = new LeaveBalance
+                    daysByYear = new Dictionary<int, decimal> { [request.StartDate.Year] = request.TotalDays };
+                }
+
+                foreach (var (year, daysToDeduct) in daysByYear.OrderBy(kvp => kvp.Key))
+                {
+                    var balance = await _unitOfWork.Leave.GetBalanceForUpdateAsync(request.EmployeeId, request.LeaveTypeId, year, ct);
+                    if (balance == null)
                     {
-                        EmployeeId = request.EmployeeId,
-                        LeaveTypeId = request.LeaveTypeId,
-                        Year = year,
-                        EntitledDays = leaveType.DefaultDaysPerYear,
-                        UsedDays = 0m,
-                        UpdatedAt = now
-                    };
-                    await _unitOfWork.Leave.AddBalanceAsync(balance, ct);
-                }
+                        balance = new LeaveBalance
+                        {
+                            EmployeeId = request.EmployeeId,
+                            LeaveTypeId = request.LeaveTypeId,
+                            Year = year,
+                            EntitledDays = leaveType.DefaultDaysPerYear,
+                            UsedDays = 0m,
+                            UpdatedAt = now
+                        };
+                        await _unitOfWork.Leave.AddBalanceAsync(balance, ct);
+                    }
 
-                if (balance.RemainingDays < request.TotalDays)
-                {
-                    throw new InvalidOperationException(
-                        $"Insufficient leave balance. Remaining: {balance.RemainingDays} days, Requested: {request.TotalDays} days.");
-                }
+                    if (balance.RemainingDays < daysToDeduct)
+                    {
+                        throw new InvalidOperationException(
+                            $"Insufficient leave balance for {year}. Remaining: {balance.RemainingDays} days, Requested: {daysToDeduct} days.");
+                    }
 
-                balance.UsedDays += request.TotalDays;
-                balance.UpdatedAt = now;
+                    balance.UsedDays += daysToDeduct;
+                    balance.UpdatedAt = now;
+                }
             }
 
             request.Status = RequestStatus.Approved;
@@ -312,11 +321,16 @@ public class LeaveService : ILeaveService
 
     public async Task<LeaveRequestDto> RejectRequestAsync(
         int requestId,
-        int approverEmployeeId,
+        int? approverEmployeeId,
         bool isDirectorOrAdmin,
         ReviewRequestDto? dto = null,
         CancellationToken cancellationToken = default)
     {
+        if (!isDirectorOrAdmin && !approverEmployeeId.HasValue)
+        {
+            throw new ForbiddenAccessException("Approver employee profile is required.");
+        }
+
         var request = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, trackChanges: true, cancellationToken)
             ?? throw new KeyNotFoundException($"LeaveRequest with Id {requestId} not found.");
 
@@ -330,7 +344,7 @@ public class LeaveService : ILeaveService
             throw new ForbiddenAccessException("Requests awaiting executive decision can only be rejected by Director or Admin.");
         }
 
-        if (request.EmployeeId == approverEmployeeId && !isDirectorOrAdmin)
+        if (approverEmployeeId.HasValue && request.EmployeeId == approverEmployeeId.Value && !isDirectorOrAdmin)
         {
             throw new ForbiddenAccessException("You cannot reject your own leave request.");
         }
@@ -381,5 +395,20 @@ public class LeaveService : ILeaveService
 
         var updated = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, cancellationToken: cancellationToken);
         return _mapper.Map<LeaveRequestDto>(updated ?? request);
+    }
+
+    private static Dictionary<int, decimal> CalculateWorkingDaysByYear(DateOnly startDate, DateOnly endDate, HashSet<DateOnly> holidayDates)
+    {
+        var result = new Dictionary<int, decimal>();
+        for (var date = startDate; date <= endDate; date = date.AddDays(1))
+        {
+            if (date.DayOfWeek != DayOfWeek.Saturday &&
+                date.DayOfWeek != DayOfWeek.Sunday &&
+                !holidayDates.Contains(date))
+            {
+                result[date.Year] = result.GetValueOrDefault(date.Year) + 1m;
+            }
+        }
+        return result;
     }
 }

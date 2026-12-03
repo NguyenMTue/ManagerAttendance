@@ -34,6 +34,8 @@ public class LeaveServiceTests
         _unitOfWorkMock.Setup(u => u.Leave).Returns(_leaveRepoMock.Object);
         _unitOfWorkMock.Setup(u => u.Holidays).Returns(_holidayRepoMock.Object);
         _unitOfWorkMock.Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        _holidayRepoMock.Setup(r => r.GetHolidayDatesInRangeAsync(It.IsAny<DateOnly>(), It.IsAny<DateOnly>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
 
         _unitOfWorkMock.Setup(u => u.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task<int>>>(), It.IsAny<CancellationToken>()))
             .Returns<Func<CancellationToken, Task<int>>, CancellationToken>((op, ct) => op(ct));
@@ -224,5 +226,69 @@ public class LeaveServiceTests
 
         await Should.ThrowAsync<ForbiddenAccessException>(async () =>
             await _leaveService.ApproveRequestAsync(103, approverEmployeeId: 2, isDirectorOrAdmin: false));
+    }
+
+    [Test]
+    public async Task ApproveRequestAsync_WhenAdminHasNoEmployeeProfile_ShouldStillSucceed()
+    {
+        var leaveType = new LeaveType { Id = 1, RequiresBalance = true, DefaultDaysPerYear = 12 };
+        var balance = new LeaveBalance { Id = 13, EmployeeId = 5, LeaveTypeId = 1, Year = 2026, EntitledDays = 12m, UsedDays = 0m };
+        var request = new LeaveRequest
+        {
+            Id = 104,
+            EmployeeId = 5,
+            LeaveTypeId = 1,
+            LeaveType = leaveType,
+            StartDate = new DateOnly(2026, 12, 10),
+            EndDate = new DateOnly(2026, 12, 11),
+            TotalDays = 2m,
+            Status = RequestStatus.Pending
+        };
+
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(104, true, default)).ReturnsAsync(request);
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(104, false, default)).ReturnsAsync(request);
+        _leaveRepoMock.Setup(r => r.GetBalanceForUpdateAsync(5, 1, 2026, default)).ReturnsAsync(balance);
+
+        var result = await _leaveService.ApproveRequestAsync(104, approverEmployeeId: null, isDirectorOrAdmin: true, new ReviewRequestDto { Notes = "Admin approved" });
+
+        result.Status.ShouldBe(RequestStatus.Approved.ToString());
+        result.DirectorApproverId.ShouldBeNull();
+        balance.UsedDays.ShouldBe(2m);
+    }
+
+    [Test]
+    public async Task ApproveRequestAsync_CrossYearLeave_ShouldDeductBalancesPerCalendarYear()
+    {
+        // 2026-12-30 (Wed), 2026-12-31 (Thu) => 2 days in 2026
+        // 2027-01-01 (Fri - Holiday), 2027-01-02 (Sat), 2027-01-03 (Sun), 2027-01-04 (Mon) => 1 day in 2027
+        var start = new DateOnly(2026, 12, 30);
+        var end = new DateOnly(2027, 1, 4);
+        var leaveType = new LeaveType { Id = 1, RequiresBalance = true, DefaultDaysPerYear = 12 };
+        var balance2026 = new LeaveBalance { Id = 21, EmployeeId = 5, LeaveTypeId = 1, Year = 2026, EntitledDays = 12m, UsedDays = 10m };
+        var balance2027 = new LeaveBalance { Id = 22, EmployeeId = 5, LeaveTypeId = 1, Year = 2027, EntitledDays = 12m, UsedDays = 0m };
+        var request = new LeaveRequest
+        {
+            Id = 105,
+            EmployeeId = 5,
+            LeaveTypeId = 1,
+            LeaveType = leaveType,
+            StartDate = start,
+            EndDate = end,
+            TotalDays = 3m,
+            Status = RequestStatus.Pending
+        };
+
+        _holidayRepoMock.Setup(r => r.GetHolidayDatesInRangeAsync(start, end, default))
+            .ReturnsAsync([new DateOnly(2027, 1, 1)]);
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(105, true, default)).ReturnsAsync(request);
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(105, false, default)).ReturnsAsync(request);
+        _leaveRepoMock.Setup(r => r.GetBalanceForUpdateAsync(5, 1, 2026, default)).ReturnsAsync(balance2026);
+        _leaveRepoMock.Setup(r => r.GetBalanceForUpdateAsync(5, 1, 2027, default)).ReturnsAsync(balance2027);
+
+        var result = await _leaveService.ApproveRequestAsync(105, approverEmployeeId: 2, isDirectorOrAdmin: false);
+
+        result.Status.ShouldBe(RequestStatus.Approved.ToString());
+        balance2026.UsedDays.ShouldBe(12m);
+        balance2027.UsedDays.ShouldBe(1m);
     }
 }

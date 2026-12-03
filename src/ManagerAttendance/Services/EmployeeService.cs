@@ -253,6 +253,10 @@ public class EmployeeService : IEmployeeService
             {
                 employee.EmploymentStatus = EmploymentStatus.Terminated;
             }
+            else if (employee.EmploymentStatus == EmploymentStatus.Terminated)
+            {
+                employee.EmploymentStatus = EmploymentStatus.Active;
+            }
         }
         employee.UpdatedAt = DateTime.UtcNow;
 

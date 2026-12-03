@@ -219,6 +219,9 @@ public class AttendanceService : IAttendanceService
         var alreadyRecordedIds = await _unitOfWork.AttendanceRecords.GetEmployeeIdsWithAttendanceOnDateAsync(targetDate, cancellationToken);
         var approvedLeaveIds = await _unitOfWork.Leave.GetApprovedLeaveEmployeeIdsForDateAsync(targetDate, cancellationToken);
         var defaultShift = await _unitOfWork.WorkShifts.GetDefaultShiftAsync(cancellationToken);
+        var schedulesByEmployeeId = _unitOfWork.EmployeeSchedules != null
+            ? await _unitOfWork.EmployeeSchedules.GetEffectiveSchedulesForDateAsync(targetDate, cancellationToken)
+            : new Dictionary<int, EmployeeSchedule>();
 
         var (dayStartUtc, _) = TimeZoneHelper.GetDayRangeUtcInVietnam(targetDate.ToDateTime(TimeOnly.MinValue));
 
@@ -240,7 +243,7 @@ public class AttendanceService : IAttendanceService
                 continue;
             }
 
-            var schedule = await _unitOfWork.EmployeeSchedules.GetEffectiveScheduleAsync(employee.Id, targetDate, cancellationToken);
+            schedulesByEmployeeId.TryGetValue(employee.Id, out var schedule);
             if (schedule != null && !schedule.IsWorkingDay)
             {
                 continue;

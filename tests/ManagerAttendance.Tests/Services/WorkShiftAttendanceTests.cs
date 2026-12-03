@@ -260,6 +260,8 @@ public class WorkShiftAttendanceTests
             .ReturnsAsync([2]);
         _workShiftRepoMock.Setup(r => r.GetDefaultShiftAsync(default))
             .ReturnsAsync(new WorkShift { Id = 10 });
+        _scheduleRepoMock.Setup(r => r.GetEffectiveSchedulesForDateAsync(workDate, default))
+            .ReturnsAsync(new Dictionary<int, EmployeeSchedule>());
 
         List<AttendanceRecord>? addedAbsences = null;
         _attendanceRepoMock.Setup(r => r.AddRangeAsync(It.IsAny<IEnumerable<AttendanceRecord>>(), default))
@@ -277,5 +279,7 @@ public class WorkShiftAttendanceTests
         addedAbsences[0].EmployeeId.ShouldBe(3);
         addedAbsences[0].Status.ShouldBe(AttendanceStatus.Absent);
         addedAbsences[0].WorkShiftId.ShouldBe(10);
+        _scheduleRepoMock.Verify(r => r.GetEffectiveSchedulesForDateAsync(workDate, default), Times.Once);
+        _scheduleRepoMock.Verify(r => r.GetEffectiveScheduleAsync(It.IsAny<int>(), It.IsAny<DateOnly>(), default), Times.Never);
     }
 }

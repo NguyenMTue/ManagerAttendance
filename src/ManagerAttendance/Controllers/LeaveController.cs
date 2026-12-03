@@ -167,13 +167,14 @@ public class LeaveController : ControllerBase
         CancellationToken cancellationToken)
     {
         var approverId = await User.ResolveEmployeeIdAsync(_unitOfWork, cancellationToken);
-        if (!approverId.HasValue)
+        var isAdmin = User.IsInRole(AppRoles.Admin);
+        if (!approverId.HasValue && !isAdmin)
         {
             return BadRequest(ApiResponse<object>.Fail("Không tìm thấy hồ sơ nhân viên của người phê duyệt."));
         }
 
-        var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || User.IsInRole(AppRoles.Admin);
-        var updated = await _leaveService.ApproveRequestAsync(id, approverId.Value, isDirectorOrAdmin, dto, cancellationToken);
+        var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || isAdmin;
+        var updated = await _leaveService.ApproveRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken);
         return Ok(ApiResponse<LeaveRequestDto>.Ok(updated, "Leave request processed successfully."));
     }
 
@@ -187,13 +188,14 @@ public class LeaveController : ControllerBase
         CancellationToken cancellationToken)
     {
         var approverId = await User.ResolveEmployeeIdAsync(_unitOfWork, cancellationToken);
-        if (!approverId.HasValue)
+        var isAdmin = User.IsInRole(AppRoles.Admin);
+        if (!approverId.HasValue && !isAdmin)
         {
             return BadRequest(ApiResponse<object>.Fail("Không tìm thấy hồ sơ nhân viên của người phê duyệt."));
         }
 
-        var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || User.IsInRole(AppRoles.Admin);
-        var updated = await _leaveService.RejectRequestAsync(id, approverId.Value, isDirectorOrAdmin, dto, cancellationToken);
+        var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || isAdmin;
+        var updated = await _leaveService.RejectRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken);
         return Ok(ApiResponse<LeaveRequestDto>.Ok(updated, "Leave request rejected."));
     }
 
