@@ -10,17 +10,32 @@ public class DepartmentService : IDepartmentService
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMapper _mapper;
+    private readonly ICacheService? _cacheService;
 
-    public DepartmentService(IUnitOfWork unitOfWork, IMapper mapper)
+    public DepartmentService(IUnitOfWork unitOfWork, IMapper mapper, ICacheService? cacheService = null)
     {
         _unitOfWork = unitOfWork;
         _mapper = mapper;
+        _cacheService = cacheService;
     }
 
     public async Task<IReadOnlyList<DepartmentDto>> GetAllAsync(bool includeInactive = false, CancellationToken cancellationToken = default)
     {
-        var departments = await _unitOfWork.Departments.GetAllWithManagerAsync(includeInactive, cancellationToken);
-        return _mapper.Map<List<DepartmentDto>>(departments);
+        if (_cacheService == null)
+        {
+            var departments = await _unitOfWork.Departments.GetAllWithManagerAsync(includeInactive, cancellationToken);
+            return _mapper.Map<List<DepartmentDto>>(departments);
+        }
+
+        return await _cacheService.GetOrCreateAsync(
+            CacheKeys.DepartmentsAll(includeInactive),
+            async ct =>
+            {
+                var departments = await _unitOfWork.Departments.GetAllWithManagerAsync(includeInactive, ct);
+                return _mapper.Map<List<DepartmentDto>>(departments);
+            },
+            TimeSpan.FromMinutes(10),
+            cancellationToken);
     }
 
     public async Task<DepartmentDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default)
@@ -59,6 +74,7 @@ public class DepartmentService : IDepartmentService
 
         await _unitOfWork.Departments.AddAsync(department, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await InvalidateDepartmentsCacheAsync(cancellationToken);
 
         var created = await _unitOfWork.Departments.GetByIdWithManagerAsync(department.Id, cancellationToken);
         return _mapper.Map<DepartmentDto>(created ?? department);
@@ -86,6 +102,7 @@ public class DepartmentService : IDepartmentService
 
         _unitOfWork.Departments.Update(department);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await InvalidateDepartmentsCacheAsync(cancellationToken);
         return true;
     }
 
@@ -101,6 +118,19 @@ public class DepartmentService : IDepartmentService
 
         _unitOfWork.Departments.Remove(department);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await InvalidateDepartmentsCacheAsync(cancellationToken);
         return true;
+    }
+
+    private Task InvalidateDepartmentsCacheAsync(CancellationToken cancellationToken)
+    {
+        if (_cacheService == null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return _cacheService.RemoveManyAsync(
+            [CacheKeys.DepartmentsAll(false), CacheKeys.DepartmentsAll(true)],
+            cancellationToken);
     }
 }

@@ -12,6 +12,8 @@ public interface IUnitOfWork : IDisposable
     ILeaveRepository Leave { get; }
     IOvertimeRepository Overtime { get; }
     IHolidayRepository Holidays { get; }
+    INotificationRepository Notifications { get; }
+    IAuditLogRepository AuditLogs { get; }
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
     Task BeginTransactionAsync(CancellationToken cancellationToken = default);
     Task CommitTransactionAsync(CancellationToken cancellationToken = default);

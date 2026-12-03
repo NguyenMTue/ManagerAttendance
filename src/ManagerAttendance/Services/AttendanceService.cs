@@ -26,15 +26,24 @@ public class AttendanceService : IAttendanceService
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMapper _mapper;
     private readonly ILogger<AttendanceService> _logger;
+    private readonly IDistributedLockService? _lockService;
+    private readonly INotificationService? _notificationService;
+    private readonly ICacheService? _cacheService;
 
     public AttendanceService(
         IUnitOfWork unitOfWork,
         IMapper mapper,
-        ILogger<AttendanceService> logger)
+        ILogger<AttendanceService> logger,
+        IDistributedLockService? lockService = null,
+        INotificationService? notificationService = null,
+        ICacheService? cacheService = null)
     {
         _unitOfWork = unitOfWork;
         _mapper = mapper;
         _logger = logger;
+        _lockService = lockService;
+        _notificationService = notificationService;
+        _cacheService = cacheService;
     }
 
     public async Task<IEnumerable<AttendanceRecordDto>> GetAllAttendanceAsync()
@@ -85,6 +94,19 @@ public class AttendanceService : IAttendanceService
             throw new ArgumentException($"Employee with Id {employeeId} does not exist.");
         }
 
+        var now = DateTime.UtcNow;
+        var vnTime = TimeZoneHelper.GetVietnamTime(now);
+        var vnDate = DateOnly.FromDateTime(vnTime);
+
+        await using var checkInLock = _lockService != null
+            ? await _lockService.AcquireLockAsync(CacheKeys.CheckInLock(employeeId, vnDate), TimeSpan.FromSeconds(15))
+            : null;
+
+        if (_lockService != null && checkInLock == null)
+        {
+            throw new ConflictException("A check-in operation is already in progress for this employee. Please try again.");
+        }
+
         var todayRecord = await _unitOfWork.AttendanceRecords.GetTodayAttendanceByEmployeeIdAsync(employeeId);
         if (todayRecord != null)
         {
@@ -92,10 +114,6 @@ public class AttendanceService : IAttendanceService
             var checkInTime = TimeZoneHelper.GetVietnamTime(todayRecord.ArrivalTime).ToString("HH:mm:ss dd/MM/yyyy");
             throw new InvalidOperationException($"Tài khoản của bạn đã thực hiện điểm danh (Check-In) cho ngày hôm nay rồi (Vào lúc {checkInTime}).");
         }
-
-        var now = DateTime.UtcNow;
-        var vnTime = TimeZoneHelper.GetVietnamTime(now);
-        var vnDate = DateOnly.FromDateTime(vnTime);
 
         var shift = await ResolveEffectiveShiftAsync(employeeId, vnDate);
         var (status, lateMinutes) = EvaluateArrival(TimeOnly.FromDateTime(vnTime), shift);
@@ -117,7 +135,30 @@ public class AttendanceService : IAttendanceService
             employeeId, now, status, lateMinutes);
 
         var savedRecord = await _unitOfWork.AttendanceRecords.GetByIdAsync(record.Id);
-        return _mapper.Map<AttendanceRecordDto>(savedRecord ?? record);
+        var resultDto = _mapper.Map<AttendanceRecordDto>(savedRecord ?? record);
+
+        await InvalidateDashboardKpiCacheAsync(employeeId, employee.DepartmentId, vnDate);
+
+        if (_notificationService != null)
+        {
+            try
+            {
+                string? directManagerUserId = null;
+                if (employee.DirectManagerId.HasValue)
+                {
+                    var manager = await _unitOfWork.Employees.GetByIdAsync(employee.DirectManagerId.Value);
+                    directManagerUserId = manager?.UserId;
+                }
+
+                await _notificationService.BroadcastEmployeeCheckInAsync(resultDto, directManagerUserId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to dispatch check-in SignalR notification for Employee {EmployeeId}.", employeeId);
+            }
+        }
+
+        return resultDto;
     }
 
     public async Task<AttendanceRecordDto?> CheckOutAsync(CheckOutDto dto)
@@ -195,6 +236,9 @@ public class AttendanceService : IAttendanceService
         await _unitOfWork.SaveChangesAsync();
         _logger.LogInformation("Employee Id {EmployeeId} checked out at {DepartureTime}. WorkingHours: {WorkingHours}, OvertimeHours: {OvertimeHours}.",
             employeeId, todayRecord.DepartureTime, todayRecord.WorkingHours, todayRecord.OvertimeHours);
+
+        var emp = todayRecord.Employee ?? await _unitOfWork.Employees.GetByIdAsync(employeeId);
+        await InvalidateDashboardKpiCacheAsync(employeeId, emp?.DepartmentId, vnDate);
 
         return _mapper.Map<AttendanceRecordDto>(todayRecord);
     }
@@ -359,5 +403,26 @@ public class AttendanceService : IAttendanceService
         }
 
         return FallbackShift;
+    }
+
+    private async Task InvalidateDashboardKpiCacheAsync(int employeeId, int? departmentId, DateOnly date)
+    {
+        if (_cacheService == null)
+        {
+            return;
+        }
+
+        var keys = new List<string>
+        {
+            CacheKeys.DashboardKpi("org", date),
+            CacheKeys.DashboardKpi($"emp:{employeeId}", date)
+        };
+
+        if (departmentId.HasValue)
+        {
+            keys.Add(CacheKeys.DashboardKpi($"dept:{departmentId.Value}", date));
+        }
+
+        await _cacheService.RemoveManyAsync(keys);
     }
 }

@@ -1,3 +1,4 @@
+using ManagerAttendance.Common;
 using ManagerAttendance.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -39,5 +40,23 @@ public class RefreshTokenRepository : GenericRepository<RefreshToken>, IRefreshT
             token.RevokedByIp = ipAddress;
             token.ReasonRevoked = reason;
         }
+    }
+
+    public async Task<int> DeleteExpiredOrRevokedTokensAsync(DateTime revokedBeforeUtc, CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        var cutoffRevoked = TimeZoneHelper.EnsureUtc(revokedBeforeUtc);
+
+        var staleTokens = await _dbSet
+            .Where(rt => rt.ExpiresAt <= now || (rt.RevokedAt != null && rt.RevokedAt <= cutoffRevoked))
+            .ToListAsync(cancellationToken);
+
+        if (staleTokens.Count == 0)
+        {
+            return 0;
+        }
+
+        _dbSet.RemoveRange(staleTokens);
+        return staleTokens.Count;
     }
 }

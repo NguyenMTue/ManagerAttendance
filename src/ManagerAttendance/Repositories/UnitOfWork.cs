@@ -19,6 +19,8 @@ public class UnitOfWork : IUnitOfWork
     public ILeaveRepository Leave { get; }
     public IOvertimeRepository Overtime { get; }
     public IHolidayRepository Holidays { get; }
+    public INotificationRepository Notifications { get; }
+    public IAuditLogRepository AuditLogs { get; }
 
     public UnitOfWork(
         ApplicationDbContext context,
@@ -31,7 +33,9 @@ public class UnitOfWork : IUnitOfWork
         IEmployeeScheduleRepository employeeSchedules,
         ILeaveRepository leave,
         IOvertimeRepository overtime,
-        IHolidayRepository holidays)
+        IHolidayRepository holidays,
+        INotificationRepository notifications,
+        IAuditLogRepository auditLogs)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
         Employees = employees ?? throw new ArgumentNullException(nameof(employees));
@@ -44,6 +48,8 @@ public class UnitOfWork : IUnitOfWork
         Leave = leave ?? throw new ArgumentNullException(nameof(leave));
         Overtime = overtime ?? throw new ArgumentNullException(nameof(overtime));
         Holidays = holidays ?? throw new ArgumentNullException(nameof(holidays));
+        Notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
+        AuditLogs = auditLogs ?? throw new ArgumentNullException(nameof(auditLogs));
     }
 
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

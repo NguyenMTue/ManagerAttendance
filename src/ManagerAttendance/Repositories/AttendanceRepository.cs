@@ -1,5 +1,6 @@
 using ManagerAttendance.Common;
 using ManagerAttendance.DTOs;
+using ManagerAttendance.Enums;
 using ManagerAttendance.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -155,5 +156,51 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
             .ToListAsync(cancellationToken);
 
         return ids.ToHashSet();
+    }
+
+    public async Task<IReadOnlyList<AttendanceRecord>> GetUncheckedOutRecordsForDateAsync(DateOnly date, CancellationToken cancellationToken = default)
+    {
+        var (startUtc, endUtc) = TimeZoneHelper.GetDayRangeUtcInVietnam(date.ToDateTime(TimeOnly.MinValue));
+        return await _dbSet.AsNoTracking()
+            .Include(a => a.Employee)
+            .Where(a => a.ArrivalTime >= startUtc
+                        && a.ArrivalTime < endUtc
+                        && a.DepartureTime == null
+                        && a.Status != AttendanceStatus.Absent)
+            .OrderBy(a => a.EmployeeId)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<AttendanceRecord>> GetRecordsForPeriodAsync(
+        DateOnly fromDate,
+        DateOnly toDate,
+        int? departmentId = null,
+        int? employeeId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (startUtc, _) = TimeZoneHelper.GetDayRangeUtcInVietnam(fromDate.ToDateTime(TimeOnly.MinValue));
+        var (_, endUtc) = TimeZoneHelper.GetDayRangeUtcInVietnam(toDate.ToDateTime(TimeOnly.MinValue));
+
+        var query = _dbSet.AsNoTracking()
+            .Include(a => a.Employee)
+            .Include(a => a.WorkShift)
+            .Where(a => a.ArrivalTime >= startUtc && a.ArrivalTime < endUtc);
+
+        if (employeeId.HasValue)
+        {
+            var id = employeeId.Value;
+            query = query.Where(a => a.EmployeeId == id);
+        }
+
+        if (departmentId.HasValue)
+        {
+            var deptId = departmentId.Value;
+            query = query.Where(a => a.Employee != null && a.Employee.DepartmentId == deptId);
+        }
+
+        return await query
+            .OrderBy(a => a.EmployeeId)
+            .ThenBy(a => a.ArrivalTime)
+            .ToListAsync(cancellationToken);
     }
 }

@@ -89,14 +89,14 @@ Bảng đối chiếu các thay đổi bắt buộc để chuyển đổi Databa
 - [x] Miễn trừ trạng thái `Absent` tự động cho ngày thuộc bảng `Holidays` hoặc ngày có `LeaveRequest` đã duyệt.
 
 ### Giai đoạn 4: Tính năng Backend nâng cao (Redis, Hangfire, SignalR, Audit Log, Export)
-- [ ] Tích hợp **Redis** (`StackExchange.Redis` / `IDistributedCache`): áp dụng Cache-Aside cho danh mục (`Departments`, `WorkShifts`, `Holidays`, KPI Dashboard) kèm invalidation và **Distributed Lock** chống double check-in / duyệt đơn trùng.
-- [ ] Tích hợp **Hangfire** (lưu storage trên PostgreSQL hoặc Redis):
-  - Job định kỳ `23:59` hằng ngày: quét nhân viên có ca làm việc nhưng chưa check-in (và không nghỉ phép/ngày lễ) $\rightarrow$ ghi `Absent`; phát cảnh báo quên check-out.
-  - Job dọn dẹp `RefreshTokens` hết hạn.
-  - Bảo vệ Hangfire Dashboard (`/hangfire`) chỉ dành cho `Admin`.
-- [ ] Tích hợp **SignalR** (`NotificationHub` + bảng `Notifications`): gửi thông báo realtime khi nhân viên Check-in (cập nhật Dashboard Manager) hoặc khi đơn Leave/OT được duyệt/từ chối.
-- [ ] Triển khai **Audit Log** (`AuditLogs` với cột `OldValues` & `NewValues` kiểu `jsonb` trên PostgreSQL) thông qua EF Core `SaveChangesInterceptor` để ghi vết mọi thao tác tạo/sửa/xóa/duyệt nhạy cảm.
-- [ ] Xây dựng `ReportsController` & Dịch vụ xuất báo cáo: tổng hợp KPI Dashboard theo từng Role, xuất bảng công tháng ra **Excel (.xlsx)**, **CSV** và **PDF** theo cơ chế streaming.
+- [x] Tích hợp **Redis** (`StackExchange.Redis` / `IDistributedCache`): áp dụng Cache-Aside cho danh mục (`Departments`, `WorkShifts`, `Holidays`, KPI Dashboard) kèm invalidation và **Distributed Lock** chống double check-in / duyệt đơn trùng.
+- [x] Tích hợp **Hangfire** (lưu storage trên PostgreSQL hoặc Redis):
+  - [x] Job định kỳ `23:59` hằng ngày: quét nhân viên có ca làm việc nhưng chưa check-in (và không nghỉ phép/ngày lễ) $\rightarrow$ ghi `Absent`; phát cảnh báo quên check-out.
+  - [x] Job dọn dẹp `RefreshTokens` hết hạn.
+  - [x] Bảo vệ Hangfire Dashboard (`/hangfire`) chỉ dành cho `Admin`.
+- [x] Tích hợp **SignalR** (`NotificationHub` + bảng `Notifications`): gửi thông báo realtime khi nhân viên Check-in (cập nhật Dashboard Manager) hoặc khi đơn Leave/OT được duyệt/từ chối.
+- [x] Triển khai **Audit Log** (`AuditLogs` với cột `OldValues` & `NewValues` kiểu `jsonb` trên PostgreSQL) thông qua EF Core `SaveChangesInterceptor` để ghi vết mọi thao tác tạo/sửa/xóa/duyệt nhạy cảm.
+- [x] Xây dựng `ReportsController` & Dịch vụ xuất báo cáo: tổng hợp KPI Dashboard theo từng Role, xuất bảng công tháng ra **Excel (.xlsx)**, **CSV** và **PDF** theo cơ chế streaming.
 
 ### Giai đoạn 5: Hoàn thiện Frontend (`Next.js WebUI`)
 - [ ] Sửa lỗi `dashboard/page.tsx`: tách giao diện và API gọi theo từng Role (Employee dùng dữ liệu cá nhân, tránh gọi API Admin/Manager gây lỗi `403`); sửa logic đếm KPI theo ngày hôm nay lấy từ API `/api/reports/dashboard`.

@@ -80,5 +80,9 @@ public class MappingProfile : Profile
             .ForMember(dest => dest.EmployeeEmail, opt => opt.MapFrom(src => src.Employee != null ? src.Employee.Email : string.Empty))
             .ForMember(dest => dest.Status, opt => opt.MapFrom(src => src.Status.ToString()))
             .ForMember(dest => dest.ApproverName, opt => opt.MapFrom(src => src.Approver != null ? (src.Approver.FirstName + " " + src.Approver.LastName).Trim() : null));
+
+        // Notifications & Audit Logs
+        CreateMap<Notification, NotificationDto>();
+        CreateMap<AuditLog, AuditLogDto>();
     }
 }

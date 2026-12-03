@@ -11,11 +11,25 @@ public class OvertimeService : IOvertimeService
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMapper _mapper;
+    private readonly IDistributedLockService? _lockService;
+    private readonly INotificationService? _notificationService;
+    private readonly ICacheService? _cacheService;
+    private readonly ILogger<OvertimeService>? _logger;
 
-    public OvertimeService(IUnitOfWork unitOfWork, IMapper mapper)
+    public OvertimeService(
+        IUnitOfWork unitOfWork,
+        IMapper mapper,
+        IDistributedLockService? lockService = null,
+        INotificationService? notificationService = null,
+        ICacheService? cacheService = null,
+        ILogger<OvertimeService>? logger = null)
     {
         _unitOfWork = unitOfWork;
         _mapper = mapper;
+        _lockService = lockService;
+        _notificationService = notificationService;
+        _cacheService = cacheService;
+        _logger = logger;
     }
 
     public async Task<OvertimeRequestDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default)
@@ -114,6 +128,15 @@ public class OvertimeService : IOvertimeService
             throw new ForbiddenAccessException("Approver employee profile is required.");
         }
 
+        await using var reviewLock = _lockService != null
+            ? await _lockService.AcquireLockAsync(CacheKeys.OvertimeApproveLock(requestId), TimeSpan.FromSeconds(15), cancellationToken)
+            : null;
+
+        if (_lockService != null && reviewLock == null)
+        {
+            throw new ConflictException("This overtime request is currently being processed by another reviewer.");
+        }
+
         var request = await _unitOfWork.Overtime.GetByIdWithDetailsAsync(requestId, trackChanges: true, cancellationToken)
             ?? throw new KeyNotFoundException($"OvertimeRequest with Id {requestId} not found.");
 
@@ -138,7 +161,39 @@ public class OvertimeService : IOvertimeService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var updated = await _unitOfWork.Overtime.GetByIdWithDetailsAsync(requestId, cancellationToken: cancellationToken);
-        return _mapper.Map<OvertimeRequestDto>(updated ?? request);
+        var resultEntity = updated ?? request;
+        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, cancellationToken);
+
+        if (_notificationService != null && resultEntity.Employee != null && !string.IsNullOrWhiteSpace(resultEntity.Employee.UserId))
+        {
+            try
+            {
+                var isApproved = targetStatus == RequestStatus.Approved;
+                var title = isApproved ? "Đơn tăng ca đã được duyệt" : "Đơn tăng ca bị từ chối";
+                var notesSuffix = !isApproved && !string.IsNullOrWhiteSpace(resultEntity.ApproverNotes)
+                    ? $" Lý do: {resultEntity.ApproverNotes}"
+                    : string.Empty;
+                var message = isApproved
+                    ? $"Đơn tăng ca ngày {resultEntity.WorkDate:dd/MM/yyyy} ({resultEntity.PlannedHours}h) đã được phê duyệt."
+                    : $"Đơn tăng ca ngày {resultEntity.WorkDate:dd/MM/yyyy} ({resultEntity.PlannedHours}h) đã bị từ chối.{notesSuffix}";
+                var type = isApproved ? "OvertimeApproved" : "OvertimeRejected";
+
+                await _notificationService.NotifyUserAsync(
+                    resultEntity.Employee.UserId,
+                    title,
+                    message,
+                    type,
+                    "OvertimeRequest",
+                    resultEntity.Id,
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Failed to dispatch overtime notification for request {RequestId}.", resultEntity.Id);
+            }
+        }
+
+        return _mapper.Map<OvertimeRequestDto>(resultEntity);
     }
 
     public async Task<OvertimeRequestDto> CancelRequestAsync(int requestId, int callerEmployeeId, bool isPrivilegedAdmin, CancellationToken cancellationToken = default)
@@ -164,5 +219,28 @@ public class OvertimeService : IOvertimeService
 
         var updated = await _unitOfWork.Overtime.GetByIdWithDetailsAsync(requestId, cancellationToken: cancellationToken);
         return _mapper.Map<OvertimeRequestDto>(updated ?? request);
+    }
+
+    private async Task InvalidateDashboardKpiCacheAsync(int? employeeId, int? departmentId, CancellationToken cancellationToken)
+    {
+        if (_cacheService == null)
+        {
+            return;
+        }
+
+        var vnToday = DateOnly.FromDateTime(TimeZoneHelper.CurrentVietnamTime);
+        var keys = new List<string> { CacheKeys.DashboardKpi("org", vnToday) };
+
+        if (employeeId.HasValue)
+        {
+            keys.Add(CacheKeys.DashboardKpi($"emp:{employeeId.Value}", vnToday));
+        }
+
+        if (departmentId.HasValue)
+        {
+            keys.Add(CacheKeys.DashboardKpi($"dept:{departmentId.Value}", vnToday));
+        }
+
+        await _cacheService.RemoveManyAsync(keys, cancellationToken);
     }
 }

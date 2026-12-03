@@ -10,20 +10,38 @@ public class WorkShiftService : IWorkShiftService
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMapper _mapper;
+    private readonly ICacheService? _cacheService;
 
-    public WorkShiftService(IUnitOfWork unitOfWork, IMapper mapper)
+    public WorkShiftService(IUnitOfWork unitOfWork, IMapper mapper, ICacheService? cacheService = null)
     {
         _unitOfWork = unitOfWork;
         _mapper = mapper;
+        _cacheService = cacheService;
     }
 
     public async Task<IReadOnlyList<WorkShiftDto>> GetAllShiftsAsync(bool includeInactive = false, CancellationToken cancellationToken = default)
     {
-        var shifts = await _unitOfWork.WorkShifts.FindAsync(
-            w => includeInactive || w.IsActive,
-            cancellationToken: cancellationToken);
+        if (_cacheService == null)
+        {
+            var shifts = await _unitOfWork.WorkShifts.FindAsync(
+                w => includeInactive || w.IsActive,
+                cancellationToken: cancellationToken);
 
-        return _mapper.Map<List<WorkShiftDto>>(shifts.OrderBy(w => w.StartTime).ThenBy(w => w.Id).ToList());
+            return _mapper.Map<List<WorkShiftDto>>(shifts.OrderBy(w => w.StartTime).ThenBy(w => w.Id).ToList());
+        }
+
+        return await _cacheService.GetOrCreateAsync(
+            CacheKeys.WorkShiftsAll(includeInactive),
+            async ct =>
+            {
+                var shifts = await _unitOfWork.WorkShifts.FindAsync(
+                    w => includeInactive || w.IsActive,
+                    cancellationToken: ct);
+
+                return _mapper.Map<List<WorkShiftDto>>(shifts.OrderBy(w => w.StartTime).ThenBy(w => w.Id).ToList());
+            },
+            TimeSpan.FromMinutes(10),
+            cancellationToken);
     }
 
     public async Task<WorkShiftDto?> GetShiftByIdAsync(int id, CancellationToken cancellationToken = default)
@@ -43,7 +61,7 @@ public class WorkShiftService : IWorkShiftService
             throw new ConflictException($"WorkShift with code '{normalizedCode}' already exists.");
         }
 
-        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        var createdShift = await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
             if (dto.IsDefault)
             {
@@ -68,6 +86,9 @@ public class WorkShiftService : IWorkShiftService
             await _unitOfWork.SaveChangesAsync(ct);
             return _mapper.Map<WorkShiftDto>(shift);
         }, cancellationToken);
+
+        await InvalidateWorkShiftsCacheAsync(cancellationToken);
+        return createdShift;
     }
 
     public async Task<bool> UpdateShiftAsync(int id, UpdateWorkShiftDto dto, CancellationToken cancellationToken = default)
@@ -77,7 +98,7 @@ public class WorkShiftService : IWorkShiftService
         var shift = await _unitOfWork.WorkShifts.GetByIdAsync(id, cancellationToken);
         if (shift == null) return false;
 
-        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        var updated = await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
             if (dto.IsDefault)
             {
@@ -98,6 +119,13 @@ public class WorkShiftService : IWorkShiftService
             await _unitOfWork.SaveChangesAsync(ct);
             return true;
         }, cancellationToken);
+
+        if (updated)
+        {
+            await InvalidateWorkShiftsCacheAsync(cancellationToken);
+        }
+
+        return updated;
     }
 
     public async Task<bool> DeleteShiftAsync(int id, CancellationToken cancellationToken = default)
@@ -112,7 +140,20 @@ public class WorkShiftService : IWorkShiftService
 
         _unitOfWork.WorkShifts.Remove(shift);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await InvalidateWorkShiftsCacheAsync(cancellationToken);
         return true;
+    }
+
+    private Task InvalidateWorkShiftsCacheAsync(CancellationToken cancellationToken)
+    {
+        if (_cacheService == null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return _cacheService.RemoveManyAsync(
+            [CacheKeys.WorkShiftsAll(false), CacheKeys.WorkShiftsAll(true)],
+            cancellationToken);
     }
 
     public async Task<IReadOnlyList<EmployeeScheduleDto>> GetEmployeeSchedulesAsync(int employeeId, CancellationToken cancellationToken = default)

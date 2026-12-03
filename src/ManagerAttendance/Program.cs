@@ -3,9 +3,14 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using FluentValidation;
+using Hangfire;
+using Hangfire.PostgreSql;
 using ManagerAttendance;
+using ManagerAttendance.BackgroundJobs;
 using ManagerAttendance.Common;
 using ManagerAttendance.Configuration;
+using ManagerAttendance.Hubs;
+using ManagerAttendance.Interceptors;
 using ManagerAttendance.Middlewares;
 using ManagerAttendance.Models;
 using ManagerAttendance.Repositories;
@@ -17,6 +22,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Serilog;
+using StackExchange.Redis;
 using OpenApiModels = Microsoft.OpenApi.Models;
 
 Log.Logger = new LoggerConfiguration()
@@ -116,19 +122,23 @@ try
         });
     });
 
-    // 3. Configure DbContext (PostgreSQL) & Health Checks
+    // 3. Configure DbContext (PostgreSQL + Audit Interceptor), Redis & Health Checks
     var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
     if (string.IsNullOrWhiteSpace(connectionString))
     {
         throw new InvalidOperationException("Connection string 'DefaultConnection' is not configured.");
     }
 
-    builder.Services.AddDbContext<ApplicationDbContext>(options =>
+    builder.Services.AddHttpContextAccessor();
+    builder.Services.AddSingleton<AuditSaveChangesInterceptor>();
+
+    builder.Services.AddDbContext<ApplicationDbContext>((serviceProvider, options) =>
         options.UseNpgsql(connectionString, npgsqlOptions =>
             npgsqlOptions.EnableRetryOnFailure(
                 maxRetryCount: 5,
                 maxRetryDelay: TimeSpan.FromSeconds(10),
-                errorCodesToAdd: null)));
+                errorCodesToAdd: null))
+        .AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>()));
 
     var healthChecksBuilder = builder.Services.AddHealthChecks()
         .AddNpgSql(connectionString, name: "postgresql", tags: ["ready"]);
@@ -137,7 +147,28 @@ try
     if (!string.IsNullOrWhiteSpace(redisConnectionString))
     {
         healthChecksBuilder.AddRedis(redisConnectionString, name: "redis", tags: ["ready"]);
+        builder.Services.AddStackExchangeRedisCache(options =>
+        {
+            options.Configuration = redisConnectionString;
+            options.InstanceName = "ManagerAttendance:";
+        });
+        builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
+        {
+            var config = ConfigurationOptions.Parse(redisConnectionString);
+            config.AbortOnConnectFail = false;
+            return ConnectionMultiplexer.Connect(config);
+        });
     }
+    else
+    {
+        builder.Services.AddDistributedMemoryCache();
+    }
+
+    builder.Services.AddSingleton<ICacheService, RedisCacheService>();
+    builder.Services.AddSingleton<IDistributedLockService>(sp =>
+        new RedisDistributedLockService(
+            sp.GetService<IConnectionMultiplexer>(),
+            sp.GetService<ILogger<RedisDistributedLockService>>()));
 
     // 4. Configure ASP.NET Core Identity with Account Lockout
     builder.Services.AddIdentity<IdentityUser, IdentityRole>(options =>
@@ -198,6 +229,16 @@ try
 
         options.Events = new JwtBearerEvents
         {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                var path = context.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
+                {
+                    context.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            },
             OnChallenge = async context =>
             {
                 context.HandleResponse();
@@ -264,8 +305,21 @@ try
                 }));
     });
 
-    // 6. Configure AutoMapper
+    // 6. Configure AutoMapper & SignalR
     builder.Services.AddAutoMapper(cfg => cfg.AddProfile<MappingProfile>());
+    builder.Services.AddSignalR();
+
+    // 6.1 Configure Hangfire (PostgreSQL Storage)
+    var hangfireEnabled = builder.Configuration.GetValue("Hangfire:Enabled", true);
+    if (hangfireEnabled)
+    {
+        builder.Services.AddHangfire(config => config
+            .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+            .UseSimpleAssemblyNameTypeSerializer()
+            .UseRecommendedSerializerSettings()
+            .UsePostgreSqlStorage(options => options.UseNpgsqlConnection(connectionString)));
+        builder.Services.AddHangfireServer();
+    }
 
     // 7. Register Dependency Injection (Repositories & UnitOfWork & Services)
     builder.Services.AddScoped<IEmployeeRepository, EmployeeRepository>();
@@ -278,6 +332,8 @@ try
     builder.Services.AddScoped<ILeaveRepository, LeaveRepository>();
     builder.Services.AddScoped<IOvertimeRepository, OvertimeRepository>();
     builder.Services.AddScoped<IHolidayRepository, HolidayRepository>();
+    builder.Services.AddScoped<INotificationRepository, NotificationRepository>();
+    builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
     builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 
     builder.Services.AddScoped<IAuthService, AuthService>();
@@ -289,6 +345,10 @@ try
     builder.Services.AddScoped<IHolidayService, HolidayService>();
     builder.Services.AddScoped<ILeaveService, LeaveService>();
     builder.Services.AddScoped<IOvertimeService, OvertimeService>();
+    builder.Services.AddScoped<INotificationService, NotificationService>();
+    builder.Services.AddScoped<IReportService, ReportService>();
+    builder.Services.AddScoped<AttendanceRecurringJobs>();
+    builder.Services.AddScoped<TokenCleanupJob>();
 
     var app = builder.Build();
 
@@ -313,6 +373,17 @@ try
     app.UseRateLimiter();
     app.UseAuthentication();
     app.UseAuthorization();
+
+    if (hangfireEnabled)
+    {
+        app.UseHangfireDashboard("/hangfire", new DashboardOptions
+        {
+            Authorization = [new HangfireAdminAuthorizationFilter()],
+            DashboardTitle = "ManagerAttendance Background Jobs"
+        });
+    }
+
+    app.MapHub<NotificationHub>("/hubs/notifications");
 
     app.MapHealthChecks("/health", new HealthCheckOptions
     {
@@ -363,6 +434,26 @@ try
             logger.LogInformation("Seeding default roles, identity users, employees, and attendance data...");
             await DatabaseSeeder.SeedDataAsync(context, userManager, roleManager);
             logger.LogInformation("Database Seeding completed successfully.");
+
+            if (hangfireEnabled && context.Database.IsRelational())
+            {
+                var recurringJobManager = services.GetRequiredService<IRecurringJobManager>();
+                var vnTimeZone = TimeZoneHelper.VietnamTimeZone;
+
+                recurringJobManager.AddOrUpdate<AttendanceRecurringJobs>(
+                    "daily-attendance-eod",
+                    job => job.RunDailyEndOfDayProcessingAsync(null, CancellationToken.None),
+                    "59 23 * * *",
+                    new RecurringJobOptions { TimeZone = vnTimeZone });
+
+                recurringJobManager.AddOrUpdate<TokenCleanupJob>(
+                    "cleanup-expired-refresh-tokens",
+                    job => job.CleanupExpiredRefreshTokensAsync(CancellationToken.None),
+                    "0 2 * * *",
+                    new RecurringJobOptions { TimeZone = vnTimeZone });
+
+                logger.LogInformation("Registered Hangfire recurring jobs (Timezone: {TimeZoneId}).", vnTimeZone.Id);
+            }
         }
         catch (Exception ex)
         {
