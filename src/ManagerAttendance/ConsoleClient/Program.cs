@@ -461,8 +461,6 @@ class Program
         Console.Write("Lựa chọn: ");
         var typeChoice = Console.ReadLine();
 
-        var autoUserId = Guid.NewGuid().ToString();
-
         Console.Write("Họ: ");
         var firstName = Console.ReadLine() ?? string.Empty;
         Console.Write("Tên: ");
@@ -479,7 +477,6 @@ class Program
                 var tech = Console.ReadLine() ?? "Backend";
                 var dto = new CreateDeveloperDto
                 {
-                    UserId = autoUserId,
                     FirstName = firstName,
                     LastName = lastName,
                     Email = email,
@@ -494,7 +491,6 @@ class Program
                 var method = Console.ReadLine() ?? "Automation";
                 var dto = new CreateQADto
                 {
-                    UserId = autoUserId,
                     FirstName = firstName,
                     LastName = lastName,
                     Email = email,
@@ -507,7 +503,6 @@ class Program
             {
                 var dto = new CreateManagerDto
                 {
-                    UserId = autoUserId,
                     FirstName = firstName,
                     LastName = lastName,
                     Email = email,

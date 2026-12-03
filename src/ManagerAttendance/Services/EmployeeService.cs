@@ -104,9 +104,17 @@ public class EmployeeService : IEmployeeService
 
         return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            var resolvedUserId = string.IsNullOrWhiteSpace(userId)
-                ? await EnsureUserCreatedAsync(email, roleName)
-                : userId;
+            string resolvedUserId;
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                resolvedUserId = await EnsureUserCreatedAsync(email, roleName);
+            }
+            else
+            {
+                var existingUser = await _userManager.FindByIdAsync(userId)
+                    ?? throw new ArgumentException($"Identity user with Id '{userId}' does not exist.");
+                resolvedUserId = existingUser.Id;
+            }
 
             var entity = createEntity(resolvedUserId);
             await _unitOfWork.Employees.AddAsync(entity, ct);

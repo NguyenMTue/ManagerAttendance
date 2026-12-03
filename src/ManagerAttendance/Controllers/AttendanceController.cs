@@ -4,6 +4,7 @@ using ManagerAttendance.Repositories;
 using ManagerAttendance.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Swashbuckle.AspNetCore.Annotations;
 
 namespace ManagerAttendance.Controllers;
@@ -79,7 +80,7 @@ public class AttendanceController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<AttendanceRecordDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<IActionResult> CheckIn([FromBody] CheckInDto? dto, CancellationToken cancellationToken)
+    public async Task<IActionResult> CheckIn([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CheckInDto? dto, CancellationToken cancellationToken)
     {
         dto ??= new CheckInDto();
 
@@ -112,7 +113,7 @@ public class AttendanceController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<AttendanceRecordDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<IActionResult> CheckOut([FromBody] CheckOutDto? dto, CancellationToken cancellationToken)
+    public async Task<IActionResult> CheckOut([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CheckOutDto? dto, CancellationToken cancellationToken)
     {
         dto ??= new CheckOutDto();
 

@@ -194,7 +194,7 @@ public class AuthServiceTests
     }
 
     [Test]
-    public async Task AdminCreateUserAsync_WhenCallerIsHRAndRoleIsAdmin_ShouldThrowForbidden()
+    public async Task AdminCreateUserAsync_WhenCallerIsNotAdminAndRoleIsAdmin_ShouldThrowForbidden()
     {
         var dto = new AdminCreateUserDto
         {
@@ -206,7 +206,37 @@ public class AuthServiceTests
         };
 
         await Should.ThrowAsync<ForbiddenAccessException>(async () =>
-            await _authService.AdminCreateUserAsync(dto, AppRoles.HR));
+            await _authService.AdminCreateUserAsync(dto, isCallerAdmin: false));
+    }
+
+    [Test]
+    public async Task AdminCreateUserAsync_WhenCallerIsAdminAndRoleIsAdmin_ShouldSucceed()
+    {
+        var dto = new AdminCreateUserDto
+        {
+            Email = "new.admin@attendance.com",
+            Password = "Password123",
+            FirstName = "Super",
+            LastName = "Admin",
+            Role = RoleType.Admin,
+            Department = DepartmentType.Management,
+            Band = BandType.Principal
+        };
+
+        _userManagerMock.Setup(u => u.FindByEmailAsync(dto.Email)).ReturnsAsync((IdentityUser?)null);
+        _employeeRepoMock.Setup(r => r.GetByEmailAsync(dto.Email, false, default)).ReturnsAsync((Employee?)null);
+        _userManagerMock.Setup(u => u.CreateAsync(It.IsAny<IdentityUser>(), dto.Password)).ReturnsAsync(IdentityResult.Success);
+        _roleManagerMock.Setup(r => r.RoleExistsAsync(AppRoles.Admin)).ReturnsAsync(true);
+        _userManagerMock.Setup(u => u.AddToRoleAsync(It.IsAny<IdentityUser>(), AppRoles.Admin)).ReturnsAsync(IdentityResult.Success);
+        _employeeRepoMock.Setup(r => r.AddAsync(It.IsAny<Employee>(), default))
+            .Callback<Employee, CancellationToken>((emp, _) => emp.Id = 77)
+            .Returns(Task.CompletedTask);
+
+        var result = await _authService.AdminCreateUserAsync(dto, isCallerAdmin: true);
+
+        result.ShouldNotBeNull();
+        result.Role.ShouldBe(AppRoles.Admin);
+        result.EmployeeId.ShouldBe(77);
     }
 
     [Test]

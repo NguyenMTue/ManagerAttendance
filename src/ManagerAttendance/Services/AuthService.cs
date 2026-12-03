@@ -143,9 +143,9 @@ public class AuthService : IAuthService
         }, cancellationToken);
     }
 
-    public async Task<CurrentUserDto> AdminCreateUserAsync(AdminCreateUserDto dto, string callerRole, CancellationToken cancellationToken = default)
+    public async Task<CurrentUserDto> AdminCreateUserAsync(AdminCreateUserDto dto, bool isCallerAdmin, CancellationToken cancellationToken = default)
     {
-        if (!string.Equals(callerRole, AppRoles.Admin, StringComparison.OrdinalIgnoreCase) &&
+        if (!isCallerAdmin &&
             (dto.Role == RoleType.Admin || dto.Role == RoleType.Director))
         {
             throw new ForbiddenAccessException("Only Admin can assign Admin or Director roles.");

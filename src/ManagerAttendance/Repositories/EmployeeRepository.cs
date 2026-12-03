@@ -99,10 +99,9 @@ public class EmployeeRepository : GenericRepository<Employee>, IEmployeeReposito
 
     public async Task<Employee?> GetEmployeeWithDetailsByIdAsync(int id, bool trackChanges = false, CancellationToken cancellationToken = default)
     {
-        var query = _dbSet.Include(e => e.AttendanceRecords.OrderByDescending(a => a.ArrivalTime));
         return trackChanges
-            ? await query.FirstOrDefaultAsync(e => e.Id == id, cancellationToken)
-            : await query.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
+            ? await _dbSet.FirstOrDefaultAsync(e => e.Id == id, cancellationToken)
+            : await _dbSet.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
     }
 
     public async Task<Employee?> GetByUserIdAsync(string userId, bool trackChanges = false, CancellationToken cancellationToken = default)

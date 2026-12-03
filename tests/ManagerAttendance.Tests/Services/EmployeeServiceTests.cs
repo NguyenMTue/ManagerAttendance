@@ -214,6 +214,9 @@ public class EmployeeServiceTests
             CodingSkillsFlag = "C#, SQL"
         };
 
+        _userManagerMock.Setup(u => u.FindByIdAsync("user-123"))
+            .ReturnsAsync(new IdentityUser { Id = "user-123", Email = "bob@example.com" });
+
         _employeeRepoMock.Setup(r => r.AddAsync(It.IsAny<Developer>(), default))
             .Returns(Task.CompletedTask);
 
@@ -230,6 +233,34 @@ public class EmployeeServiceTests
 
         _employeeRepoMock.Verify(r => r.AddAsync(It.IsAny<Developer>(), default), Times.Once);
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(default), Times.Once);
+    }
+
+    [Test]
+    public async Task CreateDeveloperAsync_WhenSuppliedUserIdDoesNotExist_ShouldThrowArgumentException()
+    {
+        // Arrange
+        var dto = new CreateDeveloperDto
+        {
+            UserId = "missing-user-id",
+            FirstName = "Fake",
+            LastName = "User",
+            Email = "fake@example.com",
+            TechnicalDirection = "Backend",
+            CodingSkillsFlag = "C#"
+        };
+
+        _employeeRepoMock.Setup(r => r.GetByEmailAsync("fake@example.com", false, default))
+            .ReturnsAsync((Employee?)null);
+        _userManagerMock.Setup(u => u.FindByIdAsync("missing-user-id"))
+            .ReturnsAsync((IdentityUser?)null);
+
+        // Act & Assert
+        await Should.ThrowAsync<ArgumentException>(async () =>
+        {
+            await _employeeService.CreateDeveloperAsync(dto);
+        });
+
+        _employeeRepoMock.Verify(r => r.AddAsync(It.IsAny<Employee>(), default), Times.Never);
     }
 
     [Test]

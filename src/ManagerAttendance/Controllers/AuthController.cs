@@ -4,6 +4,7 @@ using ManagerAttendance.DTOs;
 using ManagerAttendance.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.RateLimiting;
 using Swashbuckle.AspNetCore.Annotations;
 
@@ -64,8 +65,8 @@ public class AuthController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> AdminCreateUser([FromBody] AdminCreateUserDto dto, CancellationToken cancellationToken)
     {
-        var callerRole = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
-        var result = await _authService.AdminCreateUserAsync(dto, callerRole, cancellationToken);
+        var isCallerAdmin = User.IsInRole(AppRoles.Admin);
+        var result = await _authService.AdminCreateUserAsync(dto, isCallerAdmin, cancellationToken);
         return StatusCode(StatusCodes.Status201Created, ApiResponse<CurrentUserDto>.Ok(result, "User created successfully."));
     }
 
@@ -86,7 +87,7 @@ public class AuthController : ControllerBase
     [SwaggerOperation(Summary = "Logout", Description = "Revokes the provided refresh token or all active sessions for the current user.")]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
-    public async Task<IActionResult> Logout([FromBody] LogoutRequestDto? dto, CancellationToken cancellationToken)
+    public async Task<IActionResult> Logout([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] LogoutRequestDto? dto, CancellationToken cancellationToken)
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(userId))
