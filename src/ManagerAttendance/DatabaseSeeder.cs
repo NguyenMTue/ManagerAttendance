@@ -140,37 +140,18 @@ public static class DatabaseSeeder
             await dbContext.SaveChangesAsync();
         }
 
-        // 4. Seed Attendance Records
-        // - Yesterday: Every IT department employee has an attendance record.
-        // - Today: NO ONE has checked in today.
-        var yesterday = DateTime.UtcNow.Date.AddDays(-1);
-        var today = DateTime.UtcNow.Date;
-
-        // Remove any today records to ensure zero check-ins today
-        var todayRecords = await dbContext.AttendanceRecords
-            .Where(a => a.ArrivalTime >= today)
-            .ToListAsync();
-
-        if (todayRecords.Any())
+        // 4. Seed Sample Attendance Records (Idempotent - only when AttendanceRecords is empty)
+        if (!await dbContext.AttendanceRecords.AnyAsync())
         {
-            dbContext.AttendanceRecords.RemoveRange(todayRecords);
-            await dbContext.SaveChangesAsync();
-        }
+            var yesterday = DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(-1), DateTimeKind.Utc);
+            var itEmployees = await dbContext.Employees
+                .Where(e => e.Department == DepartmentType.IT)
+                .ToListAsync();
 
-        // Ensure every IT employee has a yesterday attendance record
-        var itEmployees = await dbContext.Employees
-            .Where(e => e.Department == DepartmentType.IT)
-            .ToListAsync();
-
-        foreach (var emp in itEmployees)
-        {
-            var hasYesterdayRecord = await dbContext.AttendanceRecords
-                .AnyAsync(a => a.EmployeeId == emp.Id && a.ArrivalTime >= yesterday && a.ArrivalTime < today);
-
-            if (!hasYesterdayRecord)
+            foreach (var emp in itEmployees)
             {
                 var isLate = emp.Id % 2 == 0;
-                var arrivalTime = isLate 
+                var arrivalTime = isLate
                     ? yesterday.AddHours(9).AddMinutes(15)  // 9:15 AM (Late)
                     : yesterday.AddHours(8).AddMinutes(30); // 8:30 AM (Present)
 
@@ -179,8 +160,8 @@ public static class DatabaseSeeder
                 var attendanceRecord = new AttendanceRecord
                 {
                     EmployeeId = emp.Id,
-                    ArrivalTime = arrivalTime,
-                    DepartureTime = departureTime,
+                    ArrivalTime = DateTime.SpecifyKind(arrivalTime, DateTimeKind.Utc),
+                    DepartureTime = DateTime.SpecifyKind(departureTime, DateTimeKind.Utc),
                     Status = isLate ? AttendanceStatus.Late : AttendanceStatus.Present,
                     Notes = isLate ? "Check-in 15m late due to traffic." : "Full day worked. Checked out on time.",
                     CreatedAt = yesterday
@@ -188,8 +169,8 @@ public static class DatabaseSeeder
 
                 await dbContext.AttendanceRecords.AddAsync(attendanceRecord);
             }
-        }
 
-        await dbContext.SaveChangesAsync();
+            await dbContext.SaveChangesAsync();
+        }
     }
 }

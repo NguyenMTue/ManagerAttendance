@@ -19,11 +19,15 @@ public class AttendanceRecordConfiguration : IEntityTypeConfiguration<Attendance
             .HasMaxLength(500);
 
         builder.Property(a => a.CreatedAt)
-            .HasDefaultValueSql("GETUTCDATE()");
+            .HasDefaultValueSql("NOW()");
 
         builder.HasOne(a => a.Employee)
             .WithMany(e => e.AttendanceRecords)
             .HasForeignKey(a => a.EmployeeId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasIndex(a => new { a.EmployeeId, a.ArrivalTime });
+
+        builder.HasIndex(a => a.ArrivalTime);
     }
 }

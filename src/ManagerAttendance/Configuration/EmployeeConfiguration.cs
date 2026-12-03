@@ -34,11 +34,13 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
             .HasDefaultValue(true);
 
         builder.Property(e => e.CreatedAt)
-            .HasDefaultValueSql("GETUTCDATE()");
+            .HasDefaultValueSql("NOW()");
 
         builder.HasIndex(e => e.Email)
             .IsUnique();
 
         builder.HasIndex(e => e.UserId);
+
+        builder.HasIndex(e => new { e.Department, e.IsActive });
     }
 }

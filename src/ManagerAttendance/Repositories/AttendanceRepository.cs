@@ -22,8 +22,10 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
 
     public async Task<IEnumerable<AttendanceRecord>> GetAttendanceByDateRangeAsync(DateTime startDate, DateTime endDate, bool trackChanges = false, CancellationToken cancellationToken = default)
     {
+        var startUtc = TimeZoneHelper.EnsureUtc(startDate);
+        var endUtc = TimeZoneHelper.EnsureUtc(endDate);
         var query = _dbSet.Include(a => a.Employee)
-                          .Where(a => a.ArrivalTime >= startDate && a.ArrivalTime <= endDate)
+                          .Where(a => a.ArrivalTime >= startUtc && a.ArrivalTime <= endUtc)
                           .OrderByDescending(a => a.ArrivalTime);
         return trackChanges 
             ? await query.ToListAsync(cancellationToken) 
@@ -45,8 +47,8 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
         var query = _dbSet.Include(a => a.Employee).AsQueryable();
         if (date.HasValue)
         {
-            var targetDate = date.Value.Date;
-            query = query.Where(a => a.ArrivalTime.Date == targetDate);
+            var (startUtc, endUtc) = TimeZoneHelper.GetDayRangeUtcInVietnam(date.Value);
+            query = query.Where(a => a.ArrivalTime >= startUtc && a.ArrivalTime < endUtc);
         }
 
         query = query.OrderByDescending(a => a.ArrivalTime);

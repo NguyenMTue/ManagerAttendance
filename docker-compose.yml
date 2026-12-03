@@ -1,26 +1,99 @@
-version: '3.8'
-
 services:
-  db:
-    image: pgvector/pgvector:pg16 # Dùng PostgreSQL 16 + pgvector
-    container_name: mindvault_postgres
+  postgres:
+    image: postgres:16-alpine
+    container_name: manager_attendance_postgres
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: YourStrongPassword123!
-      POSTGRES_DB: MindVaultDb
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-YourStrongPassword123!}
+      POSTGRES_DB: ${POSTGRES_DB:-ManagerAttendanceDb}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
-    restart: always
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - manager_attendance_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ManagerAttendanceDb}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
 
-  # Có thể thêm Redis để làm cache và Hangfire storage
   redis:
     image: redis:7-alpine
-    container_name: mindvault_redis
+    container_name: manager_attendance_redis
     ports:
-      - "6379:6379"
-    restart: always
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - manager_attendance_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: src/ManagerAttendance/Dockerfile
+    container_name: manager_attendance_api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:5000
+      EnableHttpsRedirection: "false"
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-ManagerAttendanceDb};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-YourStrongPassword123!}
+      ConnectionStrings__Redis: redis:6379
+      JwtSettings__Secret: ${JWT_SECRET:-SuperSecretKeyForManagerAttendanceApp123!}
+      JwtSettings__Issuer: ${JWT_ISSUER:-ManagerAttendanceAPI}
+      JwtSettings__Audience: ${JWT_AUDIENCE:-ManagerAttendanceClients}
+      JwtSettings__ExpiryMinutes: ${JWT_EXPIRY_MINUTES:-120}
+    ports:
+      - "${API_PORT:-5000}:5000"
+    networks:
+      - manager_attendance_net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    restart: unless-stopped
+
+  webui:
+    build:
+      context: src/ManagerAttendance/WebUI
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5000/api}
+    container_name: manager_attendance_webui
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEBUI_PORT:-3000}:3000"
+    networks:
+      - manager_attendance_net
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+networks:
+  manager_attendance_net:
+    driver: bridge
 
 volumes:
-  pgdata:
+  postgres_data:
+  redis_data:

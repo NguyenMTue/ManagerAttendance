@@ -51,4 +51,32 @@ public static class TimeZoneHelper
         var vnTodayStart = vnNow.Date; // 00:00:00 in Vietnam
         return TimeZoneInfo.ConvertTimeToUtc(vnTodayStart, VietnamTimeZone);
     }
+
+    /// <summary>
+    /// Ensures a DateTime has DateTimeKind.Utc for PostgreSQL timestamp with time zone queries.
+    /// </summary>
+    public static DateTime EnsureUtc(DateTime dt) => dt.Kind switch
+    {
+        DateTimeKind.Utc => dt,
+        DateTimeKind.Local => dt.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(dt, DateTimeKind.Utc)
+    };
+
+    /// <summary>
+    /// Returns the UTC range [StartUtc, EndUtc) corresponding to the Vietnam (UTC+7) calendar date.
+    /// </summary>
+    public static (DateTime StartUtc, DateTime EndUtc) GetDayRangeUtcInVietnam(DateTime date)
+    {
+        var vnDate = date.Kind switch
+        {
+            DateTimeKind.Utc => GetVietnamTime(date).Date,
+            DateTimeKind.Local => GetVietnamTime(date.ToUniversalTime()).Date,
+            _ => date.Date
+        };
+
+        var startUtc = DateTime.SpecifyKind(
+            TimeZoneInfo.ConvertTimeToUtc(vnDate, VietnamTimeZone),
+            DateTimeKind.Utc);
+        return (startUtc, startUtc.AddDays(1));
+    }
 }

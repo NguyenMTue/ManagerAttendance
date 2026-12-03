@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using OpenApiModels = Microsoft.OpenApi.Models;
 using ManagerAttendance;
 using ManagerAttendance.Configuration;
@@ -7,6 +8,7 @@ using ManagerAttendance.Models;
 using ManagerAttendance.Repositories;
 using ManagerAttendance.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -66,10 +68,28 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 
-// 3. Configure DbContext (SQL Server)
+// 3. Configure DbContext (PostgreSQL) & Health Checks
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException("Connection string 'DefaultConnection' is not configured.");
+}
+
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseSqlServer(connectionString ?? "Server=DESKTOP-J51B5LC;Database=ManagementAttendanceSystem;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=true"));
+    options.UseNpgsql(connectionString, npgsqlOptions =>
+        npgsqlOptions.EnableRetryOnFailure(
+            maxRetryCount: 5,
+            maxRetryDelay: TimeSpan.FromSeconds(10),
+            errorCodesToAdd: null)));
+
+var healthChecksBuilder = builder.Services.AddHealthChecks()
+    .AddNpgSql(connectionString, name: "postgresql", tags: new[] { "ready" });
+
+var redisConnectionString = builder.Configuration.GetConnectionString("Redis");
+if (!string.IsNullOrWhiteSpace(redisConnectionString))
+{
+    healthChecksBuilder.AddRedis(redisConnectionString, name: "redis", tags: new[] { "ready" });
+}
 
 // 4. Configure ASP.NET Core Identity
 builder.Services.AddIdentity<IdentityUser, IdentityRole>(options =>
@@ -87,7 +107,9 @@ builder.Services.AddIdentity<IdentityUser, IdentityRole>(options =>
 var jwtSettingsSection = builder.Configuration.GetSection("JwtSettings");
 builder.Services.Configure<JwtSettings>(jwtSettingsSection);
 var jwtSettings = jwtSettingsSection.Get<JwtSettings>();
-var key = Encoding.ASCII.GetBytes(jwtSettings?.Secret ?? "SuperSecretKeyForManagerAttendanceApp123!");
+var key = Encoding.ASCII.GetBytes(!string.IsNullOrWhiteSpace(jwtSettings?.Secret)
+    ? jwtSettings.Secret
+    : "SuperSecretKeyForManagerAttendanceApp123!");
 
 builder.Services.AddAuthentication(options =>
 {
@@ -133,10 +155,41 @@ app.UseSwaggerUI(c =>
     c.RoutePrefix = string.Empty; // Serve Swagger UI at the root (http://localhost:5000)
 });
 
-app.UseHttpsRedirection();
+if (builder.Configuration.GetValue<bool>("EnableHttpsRedirection"))
+{
+    app.UseHttpsRedirection();
+}
 app.UseCors("AllowAll");
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.MapHealthChecks("/health", new HealthCheckOptions
+{
+    Predicate = _ => false
+});
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+    ResponseWriter = async (context, report) =>
+    {
+        context.Response.ContentType = "application/json";
+        var payload = new
+        {
+            status = report.Status.ToString(),
+            totalDuration = report.TotalDuration.TotalMilliseconds,
+            checks = report.Entries.Select(e => new
+            {
+                name = e.Key,
+                status = e.Value.Status.ToString(),
+                duration = e.Value.Duration.TotalMilliseconds,
+                description = e.Value.Description
+            })
+        };
+        await context.Response.WriteAsync(JsonSerializer.Serialize(payload));
+    }
+});
+
 app.MapControllers();
 
 // 9. Auto Migration & Data Seeding Scope
@@ -150,9 +203,11 @@ using (var scope = app.Services.CreateScope())
         var userManager = services.GetRequiredService<UserManager<IdentityUser>>();
         var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
 
-        logger.LogInformation("Resetting database (EnsureDeleted & EnsureCreated)...");
-        context.Database.EnsureDeleted();
-        context.Database.EnsureCreated();
+        if (context.Database.IsRelational())
+        {
+            logger.LogInformation("Applying pending PostgreSQL migrations...");
+            await context.Database.MigrateAsync();
+        }
 
         logger.LogInformation("Seeding default roles, identity users, employees, and attendance data...");
         await DatabaseSeeder.SeedDataAsync(context, userManager, roleManager);
@@ -161,6 +216,7 @@ using (var scope = app.Services.CreateScope())
     catch (Exception ex)
     {
         logger.LogError(ex, "An error occurred while migrating or seeding the database.");
+        throw;
     }
 }
 
