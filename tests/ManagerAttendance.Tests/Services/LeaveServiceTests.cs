@@ -1,0 +1,228 @@
+using AutoMapper;
+using ManagerAttendance.Common;
+using ManagerAttendance.DTOs;
+using ManagerAttendance.Enums;
+using ManagerAttendance.Models;
+using ManagerAttendance.Repositories;
+using ManagerAttendance.Services;
+using Moq;
+using NUnit.Framework;
+using Shouldly;
+
+namespace ManagerAttendance.Tests.Services;
+
+[TestFixture]
+public class LeaveServiceTests
+{
+    private Mock<IUnitOfWork> _unitOfWorkMock;
+    private Mock<IEmployeeRepository> _employeeRepoMock;
+    private Mock<ILeaveRepository> _leaveRepoMock;
+    private Mock<IHolidayRepository> _holidayRepoMock;
+    private Mock<IMapper> _mapperMock;
+    private LeaveService _leaveService;
+
+    [SetUp]
+    public void SetUp()
+    {
+        _unitOfWorkMock = new Mock<IUnitOfWork>();
+        _employeeRepoMock = new Mock<IEmployeeRepository>();
+        _leaveRepoMock = new Mock<ILeaveRepository>();
+        _holidayRepoMock = new Mock<IHolidayRepository>();
+        _mapperMock = new Mock<IMapper>();
+
+        _unitOfWorkMock.Setup(u => u.Employees).Returns(_employeeRepoMock.Object);
+        _unitOfWorkMock.Setup(u => u.Leave).Returns(_leaveRepoMock.Object);
+        _unitOfWorkMock.Setup(u => u.Holidays).Returns(_holidayRepoMock.Object);
+        _unitOfWorkMock.Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+
+        _unitOfWorkMock.Setup(u => u.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task<int>>>(), It.IsAny<CancellationToken>()))
+            .Returns<Func<CancellationToken, Task<int>>, CancellationToken>((op, ct) => op(ct));
+
+        _mapperMock.Setup(m => m.Map<LeaveRequestDto>(It.IsAny<LeaveRequest>()))
+            .Returns((LeaveRequest lr) => new LeaveRequestDto
+            {
+                Id = lr.Id,
+                EmployeeId = lr.EmployeeId,
+                LeaveTypeId = lr.LeaveTypeId,
+                StartDate = lr.StartDate,
+                EndDate = lr.EndDate,
+                TotalDays = lr.TotalDays,
+                Reason = lr.Reason,
+                Status = lr.Status.ToString(),
+                ManagerApproverId = lr.ManagerApproverId,
+                DirectorApproverId = lr.DirectorApproverId,
+                ApproverNotes = lr.ApproverNotes
+            });
+
+        _leaveService = new LeaveService(_unitOfWorkMock.Object, _mapperMock.Object);
+    }
+
+    [Test]
+    public async Task CreateRequestAsync_ShouldExcludeWeekendsAndHolidays()
+    {
+        // 2026-12-04 (Fri) to 2026-12-08 (Tue): Sat 5 & Sun 6 excluded; Mon 7 is Holiday -> 2 working days
+        var start = new DateOnly(2026, 12, 4);
+        var end = new DateOnly(2026, 12, 8);
+        var employee = new Developer { Id = 1, IsActive = true };
+        var leaveType = new LeaveType { Id = 1, Code = "ANNUAL", DefaultDaysPerYear = 12, RequiresBalance = true, IsActive = true };
+
+        _employeeRepoMock.Setup(r => r.GetByIdAsync(1, default)).ReturnsAsync(employee);
+        _leaveRepoMock.Setup(r => r.GetLeaveTypeByIdAsync(1, default)).ReturnsAsync(leaveType);
+        _holidayRepoMock.Setup(r => r.GetHolidayDatesInRangeAsync(start, end, default))
+            .ReturnsAsync([new DateOnly(2026, 12, 7)]);
+        _leaveRepoMock.Setup(r => r.HasOverlappingRequestAsync(1, start, end, null, default)).ReturnsAsync(false);
+        _leaveRepoMock.Setup(r => r.GetBalanceAsync(1, 1, 2026, false, default))
+            .ReturnsAsync(new LeaveBalance { EmployeeId = 1, LeaveTypeId = 1, Year = 2026, EntitledDays = 12m, UsedDays = 0m });
+
+        LeaveRequest? captured = null;
+        _leaveRepoMock.Setup(r => r.AddRequestAsync(It.IsAny<LeaveRequest>(), default))
+            .Callback<LeaveRequest, CancellationToken>((req, _) =>
+            {
+                req.Id = 50;
+                captured = req;
+            })
+            .Returns(Task.CompletedTask);
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(50, false, default))
+            .ReturnsAsync(() => captured);
+
+        var result = await _leaveService.CreateRequestAsync(1, new CreateLeaveRequestDto
+        {
+            LeaveTypeId = 1,
+            StartDate = start,
+            EndDate = end,
+            Reason = "Family trip"
+        });
+
+        result.TotalDays.ShouldBe(2m);
+        result.Status.ShouldBe(RequestStatus.Pending.ToString());
+    }
+
+    [Test]
+    public async Task CreateRequestAsync_WhenOverlapping_ShouldThrowConflictException()
+    {
+        var start = new DateOnly(2026, 12, 7);
+        var end = new DateOnly(2026, 12, 8);
+
+        _employeeRepoMock.Setup(r => r.GetByIdAsync(1, default)).ReturnsAsync(new Developer { Id = 1, IsActive = true });
+        _leaveRepoMock.Setup(r => r.GetLeaveTypeByIdAsync(1, default)).ReturnsAsync(new LeaveType { Id = 1, IsActive = true });
+        _holidayRepoMock.Setup(r => r.GetHolidayDatesInRangeAsync(start, end, default)).ReturnsAsync([]);
+        _leaveRepoMock.Setup(r => r.HasOverlappingRequestAsync(1, start, end, null, default)).ReturnsAsync(true);
+
+        await Should.ThrowAsync<ConflictException>(async () =>
+            await _leaveService.CreateRequestAsync(1, new CreateLeaveRequestDto
+            {
+                LeaveTypeId = 1,
+                StartDate = start,
+                EndDate = end,
+                Reason = "Overlap"
+            }));
+    }
+
+    [Test]
+    public async Task ApproveRequestAsync_ShortLeave_ManagerApprovesDirectlyAndDeductsBalance()
+    {
+        var leaveType = new LeaveType { Id = 1, RequiresBalance = true, DefaultDaysPerYear = 12 };
+        var balance = new LeaveBalance { Id = 10, EmployeeId = 5, LeaveTypeId = 1, Year = 2026, EntitledDays = 12m, UsedDays = 2m };
+        var request = new LeaveRequest
+        {
+            Id = 100,
+            EmployeeId = 5,
+            LeaveTypeId = 1,
+            LeaveType = leaveType,
+            StartDate = new DateOnly(2026, 12, 10),
+            EndDate = new DateOnly(2026, 12, 11),
+            TotalDays = 2m,
+            Status = RequestStatus.Pending
+        };
+
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(100, true, default)).ReturnsAsync(request);
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(100, false, default)).ReturnsAsync(request);
+        _leaveRepoMock.Setup(r => r.GetBalanceForUpdateAsync(5, 1, 2026, default)).ReturnsAsync(balance);
+
+        var result = await _leaveService.ApproveRequestAsync(100, approverEmployeeId: 2, isDirectorOrAdmin: false, new ReviewRequestDto { Notes = "Approved by manager" });
+
+        result.Status.ShouldBe(RequestStatus.Approved.ToString());
+        result.ManagerApproverId.ShouldBe(2);
+        balance.UsedDays.ShouldBe(4m);
+        balance.RemainingDays.ShouldBe(8m);
+    }
+
+    [Test]
+    public async Task ApproveRequestAsync_LongLeave_RequiresManagerThenDirectorTwoStepApproval()
+    {
+        var leaveType = new LeaveType { Id = 1, RequiresBalance = true, DefaultDaysPerYear = 12 };
+        var balance = new LeaveBalance { Id = 11, EmployeeId = 5, LeaveTypeId = 1, Year = 2026, EntitledDays = 12m, UsedDays = 0m };
+        var request = new LeaveRequest
+        {
+            Id = 101,
+            EmployeeId = 5,
+            LeaveTypeId = 1,
+            LeaveType = leaveType,
+            StartDate = new DateOnly(2026, 12, 14),
+            EndDate = new DateOnly(2026, 12, 18),
+            TotalDays = 5m,
+            Status = RequestStatus.Pending
+        };
+
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(101, true, default)).ReturnsAsync(request);
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(101, false, default)).ReturnsAsync(request);
+        _leaveRepoMock.Setup(r => r.GetBalanceForUpdateAsync(5, 1, 2026, default)).ReturnsAsync(balance);
+
+        // Step 1: Manager approves -> moves to PendingExecutive without deducting balance
+        var step1 = await _leaveService.ApproveRequestAsync(101, approverEmployeeId: 2, isDirectorOrAdmin: false);
+        step1.Status.ShouldBe(RequestStatus.PendingExecutive.ToString());
+        balance.UsedDays.ShouldBe(0m);
+
+        // Manager cannot perform final executive approval
+        await Should.ThrowAsync<ForbiddenAccessException>(async () =>
+            await _leaveService.ApproveRequestAsync(101, approverEmployeeId: 2, isDirectorOrAdmin: false));
+
+        // Step 2: Director completes approval -> Approved + deducts 5 days
+        var step2 = await _leaveService.ApproveRequestAsync(101, approverEmployeeId: 1, isDirectorOrAdmin: true, new ReviewRequestDto { Notes = "Director approved" });
+        step2.Status.ShouldBe(RequestStatus.Approved.ToString());
+        step2.DirectorApproverId.ShouldBe(1);
+        balance.UsedDays.ShouldBe(5m);
+    }
+
+    [Test]
+    public async Task ApproveRequestAsync_WhenInsufficientBalance_ShouldThrowInvalidOperationException()
+    {
+        var leaveType = new LeaveType { Id = 1, RequiresBalance = true, DefaultDaysPerYear = 12 };
+        var balance = new LeaveBalance { Id = 12, EmployeeId = 5, LeaveTypeId = 1, Year = 2026, EntitledDays = 2m, UsedDays = 1m };
+        var request = new LeaveRequest
+        {
+            Id = 102,
+            EmployeeId = 5,
+            LeaveTypeId = 1,
+            LeaveType = leaveType,
+            StartDate = new DateOnly(2026, 12, 10),
+            EndDate = new DateOnly(2026, 12, 11),
+            TotalDays = 2m,
+            Status = RequestStatus.Pending
+        };
+
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(102, true, default)).ReturnsAsync(request);
+        _leaveRepoMock.Setup(r => r.GetBalanceForUpdateAsync(5, 1, 2026, default)).ReturnsAsync(balance);
+
+        await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await _leaveService.ApproveRequestAsync(102, approverEmployeeId: 2, isDirectorOrAdmin: false));
+    }
+
+    [Test]
+    public async Task ApproveRequestAsync_WhenManagerApprovesOwnRequest_ShouldThrowForbiddenAccessException()
+    {
+        var request = new LeaveRequest
+        {
+            Id = 103,
+            EmployeeId = 2,
+            LeaveTypeId = 1,
+            TotalDays = 1m,
+            Status = RequestStatus.Pending
+        };
+
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(103, true, default)).ReturnsAsync(request);
+
+        await Should.ThrowAsync<ForbiddenAccessException>(async () =>
+            await _leaveService.ApproveRequestAsync(103, approverEmployeeId: 2, isDirectorOrAdmin: false));
+    }
+}

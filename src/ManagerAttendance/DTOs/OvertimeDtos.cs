@@ -1,0 +1,41 @@
+using ManagerAttendance.Enums;
+
+namespace ManagerAttendance.DTOs;
+
+public class OvertimeRequestDto
+{
+    public int Id { get; set; }
+    public int EmployeeId { get; set; }
+    public string EmployeeName { get; set; } = string.Empty;
+    public string EmployeeEmail { get; set; } = string.Empty;
+    public DateOnly WorkDate { get; set; }
+    public TimeOnly StartTime { get; set; }
+    public TimeOnly EndTime { get; set; }
+    public decimal PlannedHours { get; set; }
+    public decimal? ActualHours { get; set; }
+    public string Reason { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public int? ApproverId { get; set; }
+    public string? ApproverName { get; set; }
+    public DateTime? ApprovedAt { get; set; }
+    public string? ApproverNotes { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+public class CreateOvertimeRequestDto
+{
+    public DateOnly WorkDate { get; set; }
+    public TimeOnly StartTime { get; set; }
+    public TimeOnly EndTime { get; set; }
+    public string Reason { get; set; } = string.Empty;
+}
+
+public class OvertimeQueryParameters
+{
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = 20;
+    public int? EmployeeId { get; set; }
+    public RequestStatus? Status { get; set; }
+    public DateOnly? FromDate { get; set; }
+    public DateOnly? ToDate { get; set; }
+}

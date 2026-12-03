@@ -17,6 +17,9 @@ public class AttendanceServiceTests
     private Mock<IUnitOfWork> _unitOfWorkMock;
     private Mock<IEmployeeRepository> _employeeRepoMock;
     private Mock<IAttendanceRepository> _attendanceRepoMock;
+    private Mock<IEmployeeScheduleRepository> _scheduleRepoMock;
+    private Mock<IWorkShiftRepository> _workShiftRepoMock;
+    private Mock<IOvertimeRepository> _overtimeRepoMock;
     private Mock<ILogger<AttendanceService>> _loggerMock;
     private Mock<IMapper> _mapperMock;
     private AttendanceService _attendanceService;
@@ -27,11 +30,17 @@ public class AttendanceServiceTests
         _unitOfWorkMock = new Mock<IUnitOfWork>();
         _employeeRepoMock = new Mock<IEmployeeRepository>();
         _attendanceRepoMock = new Mock<IAttendanceRepository>();
+        _scheduleRepoMock = new Mock<IEmployeeScheduleRepository>();
+        _workShiftRepoMock = new Mock<IWorkShiftRepository>();
+        _overtimeRepoMock = new Mock<IOvertimeRepository>();
         _loggerMock = new Mock<ILogger<AttendanceService>>();
         _mapperMock = new Mock<IMapper>();
 
         _unitOfWorkMock.Setup(u => u.Employees).Returns(_employeeRepoMock.Object);
         _unitOfWorkMock.Setup(u => u.AttendanceRecords).Returns(_attendanceRepoMock.Object);
+        _unitOfWorkMock.Setup(u => u.EmployeeSchedules).Returns(_scheduleRepoMock.Object);
+        _unitOfWorkMock.Setup(u => u.WorkShifts).Returns(_workShiftRepoMock.Object);
+        _unitOfWorkMock.Setup(u => u.Overtime).Returns(_overtimeRepoMock.Object);
 
         // Setup Mapper Mappings
         _mapperMock.Setup(m => m.Map<AttendanceRecordDto>(It.IsAny<AttendanceRecord>()))

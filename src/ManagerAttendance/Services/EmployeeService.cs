@@ -90,33 +90,88 @@ public class EmployeeService : IEmployeeService
         return user.Id;
     }
 
+    private async Task ValidateOrganizationLinksAsync(
+        string? employeeCode,
+        int? departmentId,
+        int? positionId,
+        int? directManagerId,
+        int? selfEmployeeId = null)
+    {
+        if (!string.IsNullOrWhiteSpace(employeeCode))
+        {
+            var existingByCode = await _unitOfWork.Employees.GetByEmployeeCodeAsync(employeeCode);
+            if (existingByCode != null && existingByCode.Id != selfEmployeeId)
+            {
+                throw new ConflictException($"Employee with code '{employeeCode}' already exists.");
+            }
+        }
+
+        if (departmentId.HasValue)
+        {
+            var dept = await _unitOfWork.Departments.GetByIdAsync(departmentId.Value);
+            if (dept == null)
+            {
+                throw new ArgumentException($"Department with Id {departmentId.Value} does not exist.");
+            }
+        }
+
+        if (positionId.HasValue)
+        {
+            var pos = await _unitOfWork.Positions.GetByIdAsync(positionId.Value);
+            if (pos == null)
+            {
+                throw new ArgumentException($"Position with Id {positionId.Value} does not exist.");
+            }
+        }
+
+        if (directManagerId.HasValue)
+        {
+            if (selfEmployeeId.HasValue && directManagerId.Value == selfEmployeeId.Value)
+            {
+                throw new ArgumentException("An employee cannot be their own direct manager.");
+            }
+
+            var mgr = await _unitOfWork.Employees.GetByIdAsync(directManagerId.Value);
+            if (mgr == null)
+            {
+                throw new ArgumentException($"DirectManager employee with Id {directManagerId.Value} does not exist.");
+            }
+        }
+    }
+
     private async Task<EmployeeDto> CreateEmployeeWithAccountAsync<TEntity>(
-        string email,
-        string userId,
+        CreateEmployeeBaseDto dto,
         string roleName,
         Func<string, TEntity> createEntity) where TEntity : Employee
     {
-        var existingEmployee = await _unitOfWork.Employees.GetByEmailAsync(email);
+        var existingEmployee = await _unitOfWork.Employees.GetByEmailAsync(dto.Email);
         if (existingEmployee != null)
         {
-            throw new ConflictException($"Employee with email '{email}' already exists.");
+            throw new ConflictException($"Employee with email '{dto.Email}' already exists.");
         }
+
+        await ValidateOrganizationLinksAsync(dto.EmployeeCode, dto.DepartmentId, dto.PositionId, dto.DirectManagerId);
 
         return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
             string resolvedUserId;
-            if (string.IsNullOrWhiteSpace(userId))
+            if (string.IsNullOrWhiteSpace(dto.UserId))
             {
-                resolvedUserId = await EnsureUserCreatedAsync(email, roleName);
+                resolvedUserId = await EnsureUserCreatedAsync(dto.Email, roleName);
             }
             else
             {
-                var existingUser = await _userManager.FindByIdAsync(userId)
-                    ?? throw new ArgumentException($"Identity user with Id '{userId}' does not exist.");
+                var existingUser = await _userManager.FindByIdAsync(dto.UserId)
+                    ?? throw new ArgumentException($"Identity user with Id '{dto.UserId}' does not exist.");
                 resolvedUserId = existingUser.Id;
             }
 
             var entity = createEntity(resolvedUserId);
+            if (entity.EmploymentStatus == EmploymentStatus.Terminated)
+            {
+                entity.IsActive = false;
+            }
+
             await _unitOfWork.Employees.AddAsync(entity, ct);
             await _unitOfWork.SaveChangesAsync(ct);
 
@@ -128,8 +183,7 @@ public class EmployeeService : IEmployeeService
     public Task<EmployeeDto> CreateDeveloperAsync(CreateDeveloperDto dto)
     {
         return CreateEmployeeWithAccountAsync(
-            dto.Email,
-            dto.UserId,
+            dto,
             AppRoles.Employee,
             resolvedUserId =>
             {
@@ -141,8 +195,7 @@ public class EmployeeService : IEmployeeService
     public Task<EmployeeDto> CreateQAAsync(CreateQADto dto)
     {
         return CreateEmployeeWithAccountAsync(
-            dto.Email,
-            dto.UserId,
+            dto,
             AppRoles.Employee,
             resolvedUserId =>
             {
@@ -154,8 +207,7 @@ public class EmployeeService : IEmployeeService
     public Task<EmployeeDto> CreateManagerAsync(CreateManagerDto dto)
     {
         return CreateEmployeeWithAccountAsync(
-            dto.Email,
-            dto.UserId,
+            dto,
             AppRoles.Manager,
             resolvedUserId =>
             {
@@ -173,12 +225,35 @@ public class EmployeeService : IEmployeeService
             return false;
         }
 
+        await ValidateOrganizationLinksAsync(dto.EmployeeCode, dto.DepartmentId, dto.PositionId, dto.DirectManagerId, id);
+
+        if (dto.EmployeeCode != null) employee.EmployeeCode = string.IsNullOrWhiteSpace(dto.EmployeeCode) ? null : dto.EmployeeCode.Trim();
         employee.FirstName = dto.FirstName;
         employee.LastName = dto.LastName;
+        employee.PhoneNumber = dto.PhoneNumber;
+        employee.DateOfBirth = dto.DateOfBirth;
+        employee.Address = dto.Address;
+        employee.AvatarUrl = dto.AvatarUrl;
+        employee.HireDate = dto.HireDate;
         employee.Gender = dto.Gender;
         employee.Department = dto.Department;
         employee.Band = dto.Band;
-        employee.IsActive = dto.IsActive;
+        employee.DepartmentId = dto.DepartmentId;
+        employee.PositionId = dto.PositionId;
+        employee.DirectManagerId = dto.DirectManagerId;
+        if (dto.EmploymentStatus.HasValue)
+        {
+            employee.EmploymentStatus = dto.EmploymentStatus.Value;
+            employee.IsActive = dto.EmploymentStatus.Value != EmploymentStatus.Terminated && dto.IsActive;
+        }
+        else
+        {
+            employee.IsActive = dto.IsActive;
+            if (!dto.IsActive)
+            {
+                employee.EmploymentStatus = EmploymentStatus.Terminated;
+            }
+        }
         employee.UpdatedAt = DateTime.UtcNow;
 
         if (employee is Developer dev)
@@ -236,12 +311,21 @@ public class EmployeeService : IEmployeeService
 
         return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            employee.IsActive = dto.IsActive;
+            if (dto.EmploymentStatus.HasValue)
+            {
+                employee.EmploymentStatus = dto.EmploymentStatus.Value;
+                employee.IsActive = dto.EmploymentStatus.Value != EmploymentStatus.Terminated && dto.IsActive;
+            }
+            else
+            {
+                employee.IsActive = dto.IsActive;
+                employee.EmploymentStatus = dto.IsActive ? EmploymentStatus.Active : EmploymentStatus.Terminated;
+            }
             employee.UpdatedAt = DateTime.UtcNow;
 
             _unitOfWork.Employees.Update(employee);
 
-            if (!dto.IsActive && !string.IsNullOrWhiteSpace(employee.UserId))
+            if (!employee.IsActive && !string.IsNullOrWhiteSpace(employee.UserId))
             {
                 await _unitOfWork.RefreshTokens.RevokeAllUserTokensAsync(
                     employee.UserId,

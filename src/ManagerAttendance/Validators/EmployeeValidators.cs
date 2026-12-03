@@ -3,45 +3,45 @@ using ManagerAttendance.DTOs;
 
 namespace ManagerAttendance.Validators;
 
-public class CreateDeveloperDtoValidator : AbstractValidator<CreateDeveloperDto>
+public abstract class CreateEmployeeBaseDtoValidator<T> : AbstractValidator<T> where T : CreateEmployeeBaseDto
 {
-    public CreateDeveloperDtoValidator()
+    protected CreateEmployeeBaseDtoValidator()
     {
         RuleFor(x => x.FirstName).NotEmpty().WithMessage("First name is required.").MaximumLength(100);
         RuleFor(x => x.LastName).NotEmpty().WithMessage("Last name is required.").MaximumLength(100);
         RuleFor(x => x.Email).NotEmpty().WithMessage("Email is required.").EmailAddress().WithMessage("Invalid email format.").MaximumLength(256);
+        RuleFor(x => x.EmployeeCode).MaximumLength(30).When(x => x.EmployeeCode != null);
+        RuleFor(x => x.PhoneNumber).MaximumLength(30).When(x => x.PhoneNumber != null);
+        RuleFor(x => x.Address).MaximumLength(500).When(x => x.Address != null);
+        RuleFor(x => x.AvatarUrl).MaximumLength(500).When(x => x.AvatarUrl != null);
         RuleFor(x => x.Gender).IsInEnum();
         RuleFor(x => x.Department).IsInEnum();
         RuleFor(x => x.Band).IsInEnum();
+        RuleFor(x => x.EmploymentStatus).IsInEnum().When(x => x.EmploymentStatus.HasValue);
+    }
+}
+
+public class CreateDeveloperDtoValidator : CreateEmployeeBaseDtoValidator<CreateDeveloperDto>
+{
+    public CreateDeveloperDtoValidator()
+    {
         RuleFor(x => x.TechnicalDirection).NotEmpty().WithMessage("Technical direction is required.").MaximumLength(200);
         RuleFor(x => x.CodingSkillsFlag).NotEmpty().WithMessage("Coding skills are required.").MaximumLength(500);
     }
 }
 
-public class CreateQADtoValidator : AbstractValidator<CreateQADto>
+public class CreateQADtoValidator : CreateEmployeeBaseDtoValidator<CreateQADto>
 {
     public CreateQADtoValidator()
     {
-        RuleFor(x => x.FirstName).NotEmpty().WithMessage("First name is required.").MaximumLength(100);
-        RuleFor(x => x.LastName).NotEmpty().WithMessage("Last name is required.").MaximumLength(100);
-        RuleFor(x => x.Email).NotEmpty().WithMessage("Email is required.").EmailAddress().WithMessage("Invalid email format.").MaximumLength(256);
-        RuleFor(x => x.Gender).IsInEnum();
-        RuleFor(x => x.Department).IsInEnum();
-        RuleFor(x => x.Band).IsInEnum();
         RuleFor(x => x.TestingMethodology).NotEmpty().WithMessage("Testing methodology is required.").MaximumLength(200);
     }
 }
 
-public class CreateManagerDtoValidator : AbstractValidator<CreateManagerDto>
+public class CreateManagerDtoValidator : CreateEmployeeBaseDtoValidator<CreateManagerDto>
 {
     public CreateManagerDtoValidator()
     {
-        RuleFor(x => x.FirstName).NotEmpty().WithMessage("First name is required.").MaximumLength(100);
-        RuleFor(x => x.LastName).NotEmpty().WithMessage("Last name is required.").MaximumLength(100);
-        RuleFor(x => x.Email).NotEmpty().WithMessage("Email is required.").EmailAddress().WithMessage("Invalid email format.").MaximumLength(256);
-        RuleFor(x => x.Gender).IsInEnum();
-        RuleFor(x => x.Department).IsInEnum();
-        RuleFor(x => x.Band).IsInEnum();
         RuleFor(x => x.ManagerType).IsInEnum();
         RuleFor(x => x.ManagedDepartment).NotEmpty().WithMessage("Managed department is required.").MaximumLength(200);
     }
@@ -53,9 +53,14 @@ public class UpdateEmployeeDtoValidator : AbstractValidator<UpdateEmployeeDto>
     {
         RuleFor(x => x.FirstName).NotEmpty().WithMessage("First name is required.").MaximumLength(100);
         RuleFor(x => x.LastName).NotEmpty().WithMessage("Last name is required.").MaximumLength(100);
+        RuleFor(x => x.EmployeeCode).MaximumLength(30).When(x => x.EmployeeCode != null);
+        RuleFor(x => x.PhoneNumber).MaximumLength(30).When(x => x.PhoneNumber != null);
+        RuleFor(x => x.Address).MaximumLength(500).When(x => x.Address != null);
+        RuleFor(x => x.AvatarUrl).MaximumLength(500).When(x => x.AvatarUrl != null);
         RuleFor(x => x.Gender).IsInEnum();
         RuleFor(x => x.Department).IsInEnum();
         RuleFor(x => x.Band).IsInEnum();
+        RuleFor(x => x.EmploymentStatus).IsInEnum().When(x => x.EmploymentStatus.HasValue);
     }
 }
 
@@ -72,6 +77,7 @@ public class UpdateEmployeeStatusDtoValidator : AbstractValidator<UpdateEmployee
 {
     public UpdateEmployeeStatusDtoValidator()
     {
+        RuleFor(x => x.EmploymentStatus).IsInEnum().When(x => x.EmploymentStatus.HasValue);
         RuleFor(x => x.Reason).MaximumLength(500).When(x => x.Reason != null);
     }
 }

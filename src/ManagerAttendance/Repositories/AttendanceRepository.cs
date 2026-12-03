@@ -13,9 +13,12 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
 
     public async Task<IEnumerable<AttendanceRecord>> GetAttendanceByEmployeeIdAsync(int employeeId, bool trackChanges = false, CancellationToken cancellationToken = default)
     {
-        var query = _dbSet.Include(a => a.Employee)
-                          .Where(a => a.EmployeeId == employeeId)
-                          .OrderByDescending(a => a.ArrivalTime);
+        var query = _dbSet
+            .Include(a => a.Employee)
+            .Include(a => a.WorkShift)
+            .Where(a => a.EmployeeId == employeeId)
+            .OrderByDescending(a => a.ArrivalTime);
+
         return trackChanges
             ? await query.ToListAsync(cancellationToken)
             : await query.AsNoTracking().ToListAsync(cancellationToken);
@@ -25,9 +28,12 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
     {
         var startUtc = TimeZoneHelper.EnsureUtc(startDate);
         var endUtc = TimeZoneHelper.EnsureUtc(endDate);
-        var query = _dbSet.Include(a => a.Employee)
-                          .Where(a => a.ArrivalTime >= startUtc && a.ArrivalTime <= endUtc)
-                          .OrderByDescending(a => a.ArrivalTime);
+        var query = _dbSet
+            .Include(a => a.Employee)
+            .Include(a => a.WorkShift)
+            .Where(a => a.ArrivalTime >= startUtc && a.ArrivalTime <= endUtc)
+            .OrderByDescending(a => a.ArrivalTime);
+
         return trackChanges
             ? await query.ToListAsync(cancellationToken)
             : await query.AsNoTracking().ToListAsync(cancellationToken);
@@ -37,7 +43,10 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
     {
         var todayStartUtc = TimeZoneHelper.GetTodayStartUtcInVietnam();
         var todayEndUtc = todayStartUtc.AddDays(1);
-        var query = _dbSet.Where(a => a.EmployeeId == employeeId && a.ArrivalTime >= todayStartUtc && a.ArrivalTime < todayEndUtc);
+        var query = _dbSet
+            .Include(a => a.WorkShift)
+            .Where(a => a.EmployeeId == employeeId && a.ArrivalTime >= todayStartUtc && a.ArrivalTime < todayEndUtc);
+
         return trackChanges
             ? await query.FirstOrDefaultAsync(cancellationToken)
             : await query.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
@@ -45,7 +54,11 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
 
     public async Task<IEnumerable<AttendanceRecord>> GetAttendanceWithEmployeeDetailsAsync(DateTime? date = null, bool trackChanges = false, CancellationToken cancellationToken = default)
     {
-        var query = _dbSet.Include(a => a.Employee).AsQueryable();
+        var query = _dbSet
+            .Include(a => a.Employee)
+            .Include(a => a.WorkShift)
+            .AsQueryable();
+
         if (date.HasValue)
         {
             var (startUtc, endUtc) = TimeZoneHelper.GetDayRangeUtcInVietnam(date.Value);
@@ -64,7 +77,10 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
         var page = Math.Max(1, queryParams.Page);
         var pageSize = Math.Clamp(queryParams.PageSize, 1, 100);
 
-        var query = _dbSet.AsNoTracking().Include(a => a.Employee).AsQueryable();
+        var query = _dbSet.AsNoTracking()
+            .Include(a => a.Employee)
+            .Include(a => a.WorkShift)
+            .AsQueryable();
 
         if (queryParams.EmployeeId.HasValue)
         {
@@ -127,5 +143,17 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
             .ToListAsync(cancellationToken);
 
         return (items, totalCount);
+    }
+
+    public async Task<HashSet<int>> GetEmployeeIdsWithAttendanceOnDateAsync(DateOnly date, CancellationToken cancellationToken = default)
+    {
+        var (startUtc, endUtc) = TimeZoneHelper.GetDayRangeUtcInVietnam(date.ToDateTime(TimeOnly.MinValue));
+        var ids = await _dbSet.AsNoTracking()
+            .Where(a => a.ArrivalTime >= startUtc && a.ArrivalTime < endUtc)
+            .Select(a => a.EmployeeId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        return ids.ToHashSet();
     }
 }

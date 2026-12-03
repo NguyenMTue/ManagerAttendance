@@ -15,6 +15,12 @@ public class AttendanceRecordConfiguration : IEntityTypeConfiguration<Attendance
         builder.Property(a => a.ArrivalTime)
             .IsRequired();
 
+        builder.Property(a => a.WorkingHours)
+            .HasPrecision(5, 2);
+
+        builder.Property(a => a.OvertimeHours)
+            .HasPrecision(5, 2);
+
         builder.Property(a => a.Notes)
             .HasMaxLength(500);
 
@@ -26,8 +32,13 @@ public class AttendanceRecordConfiguration : IEntityTypeConfiguration<Attendance
             .HasForeignKey(a => a.EmployeeId)
             .OnDelete(DeleteBehavior.Cascade);
 
-        builder.HasIndex(a => new { a.EmployeeId, a.ArrivalTime });
+        builder.HasOne(a => a.WorkShift)
+            .WithMany()
+            .HasForeignKey(a => a.WorkShiftId)
+            .OnDelete(DeleteBehavior.SetNull);
 
+        builder.HasIndex(a => new { a.EmployeeId, a.ArrivalTime });
         builder.HasIndex(a => a.ArrivalTime);
+        builder.HasIndex(a => a.WorkShiftId);
     }
 }
