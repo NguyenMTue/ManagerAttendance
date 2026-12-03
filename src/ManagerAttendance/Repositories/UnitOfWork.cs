@@ -12,17 +12,38 @@ public class UnitOfWork : IUnitOfWork
     public IEmployeeRepository Employees { get; }
     public IAttendanceRepository AttendanceRecords { get; }
     public IRefreshTokenRepository RefreshTokens { get; }
+    public IDepartmentRepository Departments { get; }
+    public IPositionRepository Positions { get; }
+    public IWorkShiftRepository WorkShifts { get; }
+    public IEmployeeScheduleRepository EmployeeSchedules { get; }
+    public ILeaveRepository Leave { get; }
+    public IOvertimeRepository Overtime { get; }
+    public IHolidayRepository Holidays { get; }
 
     public UnitOfWork(
         ApplicationDbContext context,
         IEmployeeRepository employees,
         IAttendanceRepository attendanceRecords,
-        IRefreshTokenRepository refreshTokens)
+        IRefreshTokenRepository refreshTokens,
+        IDepartmentRepository departments,
+        IPositionRepository positions,
+        IWorkShiftRepository workShifts,
+        IEmployeeScheduleRepository employeeSchedules,
+        ILeaveRepository leave,
+        IOvertimeRepository overtime,
+        IHolidayRepository holidays)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
         Employees = employees ?? throw new ArgumentNullException(nameof(employees));
         AttendanceRecords = attendanceRecords ?? throw new ArgumentNullException(nameof(attendanceRecords));
         RefreshTokens = refreshTokens ?? throw new ArgumentNullException(nameof(refreshTokens));
+        Departments = departments ?? throw new ArgumentNullException(nameof(departments));
+        Positions = positions ?? throw new ArgumentNullException(nameof(positions));
+        WorkShifts = workShifts ?? throw new ArgumentNullException(nameof(workShifts));
+        EmployeeSchedules = employeeSchedules ?? throw new ArgumentNullException(nameof(employeeSchedules));
+        Leave = leave ?? throw new ArgumentNullException(nameof(leave));
+        Overtime = overtime ?? throw new ArgumentNullException(nameof(overtime));
+        Holidays = holidays ?? throw new ArgumentNullException(nameof(holidays));
     }
 
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

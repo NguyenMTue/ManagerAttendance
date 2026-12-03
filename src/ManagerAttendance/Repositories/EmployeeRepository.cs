@@ -13,7 +13,12 @@ public class EmployeeRepository : GenericRepository<Employee>, IEmployeeReposito
 
     public async Task<IEnumerable<Employee>> GetEmployeesWithDetailsAsync(bool trackChanges = false, CancellationToken cancellationToken = default)
     {
-        var query = _dbSet.OrderBy(e => e.Id);
+        var query = _dbSet
+            .Include(e => e.DepartmentEntity)
+            .Include(e => e.Position)
+            .Include(e => e.DirectManager)
+            .OrderBy(e => e.Id);
+
         return trackChanges
             ? await query.ToListAsync(cancellationToken)
             : await query.AsNoTracking().ToListAsync(cancellationToken);
@@ -24,7 +29,11 @@ public class EmployeeRepository : GenericRepository<Employee>, IEmployeeReposito
         var page = Math.Max(1, queryParams.Page);
         var pageSize = Math.Clamp(queryParams.PageSize, 1, 100);
 
-        var query = _dbSet.AsNoTracking().AsQueryable();
+        var query = _dbSet.AsNoTracking()
+            .Include(e => e.DepartmentEntity)
+            .Include(e => e.Position)
+            .Include(e => e.DirectManager)
+            .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(queryParams.Search))
         {
@@ -32,7 +41,8 @@ public class EmployeeRepository : GenericRepository<Employee>, IEmployeeReposito
             query = query.Where(e =>
                 e.FirstName.ToLower().Contains(search) ||
                 e.LastName.ToLower().Contains(search) ||
-                e.Email.ToLower().Contains(search));
+                e.Email.ToLower().Contains(search) ||
+                (e.EmployeeCode != null && e.EmployeeCode.ToLower().Contains(search)));
         }
 
         if (queryParams.Department.HasValue)
@@ -41,10 +51,28 @@ public class EmployeeRepository : GenericRepository<Employee>, IEmployeeReposito
             query = query.Where(e => e.Department == dept);
         }
 
+        if (queryParams.DepartmentId.HasValue)
+        {
+            var deptId = queryParams.DepartmentId.Value;
+            query = query.Where(e => e.DepartmentId == deptId);
+        }
+
+        if (queryParams.PositionId.HasValue)
+        {
+            var posId = queryParams.PositionId.Value;
+            query = query.Where(e => e.PositionId == posId);
+        }
+
         if (queryParams.Band.HasValue)
         {
             var band = queryParams.Band.Value;
             query = query.Where(e => e.Band == band);
+        }
+
+        if (queryParams.EmploymentStatus.HasValue)
+        {
+            var empStatus = queryParams.EmploymentStatus.Value;
+            query = query.Where(e => e.EmploymentStatus == empStatus);
         }
 
         if (queryParams.IsActive.HasValue)
@@ -76,6 +104,8 @@ public class EmployeeRepository : GenericRepository<Employee>, IEmployeeReposito
             ("lastname", true) => query.OrderByDescending(e => e.LastName).ThenByDescending(e => e.Id),
             ("email", false) => query.OrderBy(e => e.Email),
             ("email", true) => query.OrderByDescending(e => e.Email),
+            ("employeecode", false) => query.OrderBy(e => e.EmployeeCode).ThenBy(e => e.Id),
+            ("employeecode", true) => query.OrderByDescending(e => e.EmployeeCode).ThenByDescending(e => e.Id),
             ("department", false) => query.OrderBy(e => e.Department).ThenBy(e => e.Id),
             ("department", true) => query.OrderByDescending(e => e.Department).ThenByDescending(e => e.Id),
             ("band", false) => query.OrderBy(e => e.Band).ThenBy(e => e.Id),
@@ -99,9 +129,14 @@ public class EmployeeRepository : GenericRepository<Employee>, IEmployeeReposito
 
     public async Task<Employee?> GetEmployeeWithDetailsByIdAsync(int id, bool trackChanges = false, CancellationToken cancellationToken = default)
     {
+        var query = _dbSet
+            .Include(e => e.DepartmentEntity)
+            .Include(e => e.Position)
+            .Include(e => e.DirectManager);
+
         return trackChanges
-            ? await _dbSet.FirstOrDefaultAsync(e => e.Id == id, cancellationToken)
-            : await _dbSet.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
+            ? await query.FirstOrDefaultAsync(e => e.Id == id, cancellationToken)
+            : await query.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
     }
 
     public async Task<Employee?> GetByUserIdAsync(string userId, bool trackChanges = false, CancellationToken cancellationToken = default)
@@ -119,6 +154,15 @@ public class EmployeeRepository : GenericRepository<Employee>, IEmployeeReposito
         return trackChanges
             ? await query.FirstOrDefaultAsync(e => e.Email.ToLower() == lowerEmail, cancellationToken)
             : await query.AsNoTracking().FirstOrDefaultAsync(e => e.Email.ToLower() == lowerEmail, cancellationToken);
+    }
+
+    public async Task<Employee?> GetByEmployeeCodeAsync(string employeeCode, bool trackChanges = false, CancellationToken cancellationToken = default)
+    {
+        var lowerCode = employeeCode.Trim().ToLower();
+        var query = _dbSet.AsQueryable();
+        return trackChanges
+            ? await query.FirstOrDefaultAsync(e => e.EmployeeCode != null && e.EmployeeCode.ToLower() == lowerCode, cancellationToken)
+            : await query.AsNoTracking().FirstOrDefaultAsync(e => e.EmployeeCode != null && e.EmployeeCode.ToLower() == lowerCode, cancellationToken);
     }
 
     public async Task<IEnumerable<Employee>> GetByDepartmentAsync(DepartmentType department, bool trackChanges = false, CancellationToken cancellationToken = default)

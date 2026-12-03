@@ -235,5 +235,197 @@ public static class DatabaseSeeder
 
             await dbContext.SaveChangesAsync();
         }
+
+        // 5. Seed HRMS Master Data (Departments, Positions, WorkShifts, LeaveTypes, Holidays, LeaveBalances)
+        await SeedHrmsMasterDataAsync(dbContext);
+    }
+
+    private static async Task SeedHrmsMasterDataAsync(ApplicationDbContext dbContext)
+    {
+        var defaultDepartments = new[]
+        {
+            new Department { Code = "IT", Name = "IT Department", Description = "Information Technology & Engineering", IsActive = true },
+            new Department { Code = "DEV", Name = "Software Development", Description = "Product Engineering", IsActive = true },
+            new Department { Code = "QA", Name = "Quality Assurance", Description = "Testing & Release Quality", IsActive = true },
+            new Department { Code = "HR", Name = "Human Resources", Description = "People Operations & Recruitment", IsActive = true },
+            new Department { Code = "MGMT", Name = "Executive Management", Description = "Company Leadership", IsActive = true }
+        };
+
+        foreach (var dept in defaultDepartments)
+        {
+            if (!await dbContext.Departments.AnyAsync(d => d.Code == dept.Code))
+            {
+                await dbContext.Departments.AddAsync(dept);
+            }
+        }
+
+        var defaultPositions = new[]
+        {
+            new Position { Code = "JR", Name = "Junior Engineer", Level = 1, IsActive = true },
+            new Position { Code = "MID", Name = "Mid-Level Engineer", Level = 2, IsActive = true },
+            new Position { Code = "SR", Name = "Senior Engineer", Level = 3, IsActive = true },
+            new Position { Code = "LEAD", Name = "Tech / Team Lead", Level = 4, IsActive = true },
+            new Position { Code = "PRIN", Name = "Principal / Architect", Level = 5, IsActive = true },
+            new Position { Code = "MGR", Name = "Department Manager", Level = 6, IsActive = true },
+            new Position { Code = "DIR", Name = "Director", Level = 7, IsActive = true }
+        };
+
+        foreach (var pos in defaultPositions)
+        {
+            if (!await dbContext.Positions.AnyAsync(p => p.Code == pos.Code))
+            {
+                await dbContext.Positions.AddAsync(pos);
+            }
+        }
+
+        if (!await dbContext.WorkShifts.AnyAsync())
+        {
+            await dbContext.WorkShifts.AddRangeAsync(
+                new WorkShift
+                {
+                    Code = "STD-OFFICE",
+                    Name = "Standard Office Shift (08:30 - 17:30)",
+                    StartTime = new TimeOnly(8, 30),
+                    EndTime = new TimeOnly(17, 30),
+                    BreakStart = new TimeOnly(12, 0),
+                    BreakEnd = new TimeOnly(13, 0),
+                    GracePeriodMinutes = 15,
+                    IsDefault = true,
+                    IsActive = true
+                },
+                new WorkShift
+                {
+                    Code = "MORNING-EARLY",
+                    Name = "Early Office Shift (08:00 - 17:00)",
+                    StartTime = new TimeOnly(8, 0),
+                    EndTime = new TimeOnly(17, 0),
+                    BreakStart = new TimeOnly(12, 0),
+                    BreakEnd = new TimeOnly(13, 0),
+                    GracePeriodMinutes = 15,
+                    IsDefault = false,
+                    IsActive = true
+                });
+        }
+
+        var defaultLeaveTypes = new[]
+        {
+            new LeaveType { Code = "ANNUAL", Name = "Annual Leave", Description = "Paid annual vacation leave", DefaultDaysPerYear = 12, IsPaid = true, RequiresBalance = true, IsActive = true },
+            new LeaveType { Code = "SICK", Name = "Sick Leave", Description = "Medical / sick leave", DefaultDaysPerYear = 30, IsPaid = true, RequiresBalance = true, IsActive = true },
+            new LeaveType { Code = "UNPAID", Name = "Unpaid Leave", Description = "Personal unpaid leave", DefaultDaysPerYear = 0, IsPaid = false, RequiresBalance = false, IsActive = true }
+        };
+
+        foreach (var lt in defaultLeaveTypes)
+        {
+            if (!await dbContext.LeaveTypes.AnyAsync(x => x.Code == lt.Code))
+            {
+                await dbContext.LeaveTypes.AddAsync(lt);
+            }
+        }
+
+        var currentYear = TimeZoneHelper.CurrentVietnamTime.Year;
+        var defaultHolidays = new[]
+        {
+            new Holiday { Name = "New Year's Day", Date = new DateOnly(currentYear, 1, 1), IsRecurringAnnually = true, Description = "Public Holiday" },
+            new Holiday { Name = "Reunification Day", Date = new DateOnly(currentYear, 4, 30), IsRecurringAnnually = true, Description = "Public Holiday" },
+            new Holiday { Name = "International Workers' Day", Date = new DateOnly(currentYear, 5, 1), IsRecurringAnnually = true, Description = "Public Holiday" },
+            new Holiday { Name = "National Day", Date = new DateOnly(currentYear, 9, 2), IsRecurringAnnually = true, Description = "Public Holiday" }
+        };
+
+        foreach (var h in defaultHolidays)
+        {
+            if (!await dbContext.Holidays.AnyAsync(x => x.Date == h.Date))
+            {
+                await dbContext.Holidays.AddAsync(h);
+            }
+        }
+
+        await dbContext.SaveChangesAsync();
+
+        // Backfill EmployeeCode, DepartmentId, PositionId, HireDate and LeaveBalances idempotently
+        var departmentsByCode = await dbContext.Departments.ToDictionaryAsync(d => d.Code);
+        var positionsByCode = await dbContext.Positions.ToDictionaryAsync(p => p.Code);
+        var allEmployees = await dbContext.Employees.OrderBy(e => e.Id).ToListAsync();
+        var leaveTypes = await dbContext.LeaveTypes.Where(lt => lt.RequiresBalance && lt.IsActive).ToListAsync();
+
+        bool employeesUpdated = false;
+        foreach (var emp in allEmployees)
+        {
+            if (string.IsNullOrWhiteSpace(emp.EmployeeCode))
+            {
+                emp.EmployeeCode = $"EMP-{emp.Id:D4}";
+                employeesUpdated = true;
+            }
+
+            if (!emp.HireDate.HasValue)
+            {
+                emp.HireDate = DateOnly.FromDateTime(emp.CreatedAt == default ? DateTime.UtcNow : emp.CreatedAt);
+                employeesUpdated = true;
+            }
+
+            if (!emp.DepartmentId.HasValue)
+            {
+                var deptCode = emp.Department switch
+                {
+                    DepartmentType.IT => "IT",
+                    DepartmentType.Development => "DEV",
+                    DepartmentType.QA => "QA",
+                    DepartmentType.HR => "HR",
+                    DepartmentType.Management => "MGMT",
+                    _ => "IT"
+                };
+
+                if (departmentsByCode.TryGetValue(deptCode, out var dept))
+                {
+                    emp.DepartmentId = dept.Id;
+                    employeesUpdated = true;
+                }
+            }
+
+            if (!emp.PositionId.HasValue)
+            {
+                var posCode = emp is Manager
+                    ? (emp.Department == DepartmentType.Management ? "DIR" : "MGR")
+                    : emp.Band switch
+                    {
+                        BandType.Junior => "JR",
+                        BandType.Mid => "MID",
+                        BandType.Senior => "SR",
+                        BandType.Lead => "LEAD",
+                        BandType.Principal => "PRIN",
+                        _ => "JR"
+                    };
+
+                if (positionsByCode.TryGetValue(posCode, out var pos))
+                {
+                    emp.PositionId = pos.Id;
+                    employeesUpdated = true;
+                }
+            }
+
+            foreach (var lt in leaveTypes)
+            {
+                var hasBalance = await dbContext.LeaveBalances.AnyAsync(
+                    lb => lb.EmployeeId == emp.Id && lb.LeaveTypeId == lt.Id && lb.Year == currentYear);
+                if (!hasBalance)
+                {
+                    await dbContext.LeaveBalances.AddAsync(new LeaveBalance
+                    {
+                        EmployeeId = emp.Id,
+                        LeaveTypeId = lt.Id,
+                        Year = currentYear,
+                        EntitledDays = lt.DefaultDaysPerYear,
+                        UsedDays = 0m,
+                        UpdatedAt = DateTime.UtcNow
+                    });
+                }
+            }
+        }
+
+        if (employeesUpdated)
+        {
+            dbContext.Employees.UpdateRange(allEmployees);
+        }
+
+        await dbContext.SaveChangesAsync();
     }
 }

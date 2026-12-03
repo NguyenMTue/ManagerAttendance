@@ -134,6 +134,17 @@ public class AttendanceController : ControllerBase
         return Ok(ApiResponse<AttendanceRecordDto>.Ok(record, "Check-out successful."));
     }
 
+    [HttpPost("evaluate-absences")]
+    [Authorize(Policy = AuthorizationPolicies.RequireAdminOrHR)]
+    [SwaggerOperation(Summary = "Evaluate Daily Absences", Description = "Marks active scheduled employees without attendance, approved leave, or holiday exemption as Absent.")]
+    [ProducesResponseType(typeof(ApiResponse<AbsenceEvaluationResultDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> EvaluateAbsences([FromQuery] DateOnly? date, CancellationToken cancellationToken)
+    {
+        var targetDate = date ?? DateOnly.FromDateTime(TimeZoneHelper.CurrentVietnamTime);
+        var result = await _attendanceService.ProcessDailyAbsencesAsync(targetDate, cancellationToken);
+        return Ok(ApiResponse<AbsenceEvaluationResultDto>.Ok(result, "Daily absence evaluation completed."));
+    }
+
     [HttpDelete("{id}")]
     [Authorize(Policy = AuthorizationPolicies.RequireAdmin)]
     [SwaggerOperation(Summary = "Delete Attendance Record", Description = "Deletes an attendance record by ID.")]

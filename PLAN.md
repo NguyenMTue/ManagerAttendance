@@ -81,12 +81,12 @@ Bảng đối chiếu các thay đổi bắt buộc để chuyển đổi Databa
 - [x] Tích hợp **FluentValidation** cho toàn bộ DTO, **Serilog** (Structured Logging), và bọc **Database Transaction** cho `Create/Delete Employee` (đồng bộ `IdentityUser`) và `ImportEmployeesFromExcelAsync`.
 
 ### Giai đoạn 3: Mở rộng Domain Core HRMS
-- [ ] Chuẩn hóa Master Data: thêm bảng `Departments` (`Code`, `Name`, `Description`, `ManagerId`, `IsActive`) và `Positions` (`Code`, `Name`, `Level`, `Description`) thay cho Enum cứng hiện tại.
-- [ ] Mở rộng entity `Employee`: bổ sung `EmployeeCode`, `PhoneNumber`, `DateOfBirth`, `Address`, `AvatarUrl`, `HireDate`, `DirectManagerId`, `DepartmentId`, `PositionId`, `EmploymentStatus` (`Active`, `Probation`, `Terminated`).
-- [ ] Xây dựng **Work Shift & Schedule Engine**: thêm bảng `WorkShifts` (`StartTime`, `EndTime`, `BreakStart`, `BreakEnd`, `GracePeriodMinutes`) và `EmployeeSchedules`; thay mốc hardcode `09:00` bằng logic tự tính `OnTime`, `Late` (+ số phút), `EarlyLeave` (+ số phút), `Absent`, `WorkingHours` và `OvertimeHours`.
-- [ ] Xây dựng **Leave & Overtime Workflow**: thêm bảng `LeaveTypes`, `LeaveBalances`, `LeaveRequests`, `OvertimeRequests`, `Holidays`.
-- [ ] Cài đặt quy trình duyệt đơn đa cấp (`Manager` duyệt $\le 3$ ngày, `Director` duyệt $> 3$ ngày) sử dụng **PostgreSQL Transaction + Locking** để trừ `LeaveBalances` an toàn khi có nhiều request đồng thời.
-- [ ] Miễn trừ trạng thái `Absent` tự động cho ngày thuộc bảng `Holidays` hoặc ngày có `LeaveRequest` đã duyệt.
+- [x] Chuẩn hóa Master Data: thêm bảng `Departments` (`Code`, `Name`, `Description`, `ManagerId`, `IsActive`) và `Positions` (`Code`, `Name`, `Level`, `Description`) thay cho Enum cứng hiện tại.
+- [x] Mở rộng entity `Employee`: bổ sung `EmployeeCode`, `PhoneNumber`, `DateOfBirth`, `Address`, `AvatarUrl`, `HireDate`, `DirectManagerId`, `DepartmentId`, `PositionId`, `EmploymentStatus` (`Active`, `Probation`, `Terminated`).
+- [x] Xây dựng **Work Shift & Schedule Engine**: thêm bảng `WorkShifts` (`StartTime`, `EndTime`, `BreakStart`, `BreakEnd`, `GracePeriodMinutes`) và `EmployeeSchedules`; thay mốc hardcode `09:00` bằng logic tự tính `OnTime`, `Late` (+ số phút), `EarlyLeave` (+ số phút), `Absent`, `WorkingHours` và `OvertimeHours`.
+- [x] Xây dựng **Leave & Overtime Workflow**: thêm bảng `LeaveTypes`, `LeaveBalances`, `LeaveRequests`, `OvertimeRequests`, `Holidays`.
+- [x] Cài đặt quy trình duyệt đơn đa cấp (`Manager` duyệt $\le 3$ ngày, `Director` duyệt $> 3$ ngày) sử dụng **PostgreSQL Transaction + Locking** để trừ `LeaveBalances` an toàn khi có nhiều request đồng thời.
+- [x] Miễn trừ trạng thái `Absent` tự động cho ngày thuộc bảng `Holidays` hoặc ngày có `LeaveRequest` đã duyệt.
 
 ### Giai đoạn 4: Tính năng Backend nâng cao (Redis, Hangfire, SignalR, Audit Log, Export)
 - [ ] Tích hợp **Redis** (`StackExchange.Redis` / `IDistributedCache`): áp dụng Cache-Aside cho danh mục (`Departments`, `WorkShifts`, `Holidays`, KPI Dashboard) kèm invalidation và **Distributed Lock** chống double check-in / duyệt đơn trùng.

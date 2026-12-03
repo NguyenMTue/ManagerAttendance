@@ -9,6 +9,20 @@ namespace ManagerAttendance.Services;
 
 public class AttendanceService : IAttendanceService
 {
+    private static readonly WorkShift FallbackShift = new()
+    {
+        Id = 0,
+        Code = "DEFAULT-FALLBACK",
+        Name = "Standard Office Shift",
+        StartTime = new TimeOnly(8, 30),
+        EndTime = new TimeOnly(17, 30),
+        BreakStart = new TimeOnly(12, 0),
+        BreakEnd = new TimeOnly(13, 0),
+        GracePeriodMinutes = 30,
+        IsDefault = true,
+        IsActive = true
+    };
+
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMapper _mapper;
     private readonly ILogger<AttendanceService> _logger;
@@ -81,22 +95,26 @@ public class AttendanceService : IAttendanceService
 
         var now = DateTime.UtcNow;
         var vnTime = TimeZoneHelper.GetVietnamTime(now);
-        var status = (vnTime.TimeOfDay > new TimeSpan(9, 0, 0)) 
-            ? AttendanceStatus.Late 
-            : AttendanceStatus.Present;
+        var vnDate = DateOnly.FromDateTime(vnTime);
+
+        var shift = await ResolveEffectiveShiftAsync(employeeId, vnDate);
+        var (status, lateMinutes) = EvaluateArrival(TimeOnly.FromDateTime(vnTime), shift);
 
         var record = new AttendanceRecord
         {
             EmployeeId = employeeId,
+            WorkShiftId = shift.Id > 0 ? shift.Id : null,
             ArrivalTime = now,
             Status = status,
+            LateMinutes = lateMinutes,
             Notes = dto.Notes,
             CreatedAt = now
         };
 
         await _unitOfWork.AttendanceRecords.AddAsync(record);
         await _unitOfWork.SaveChangesAsync();
-        _logger.LogInformation("Employee Id {EmployeeId} checked in at {ArrivalTime} with status {Status}.", employeeId, now, status);
+        _logger.LogInformation("Employee Id {EmployeeId} checked in at {ArrivalTime} with status {Status} (LateMinutes: {LateMinutes}).",
+            employeeId, now, status, lateMinutes);
 
         var savedRecord = await _unitOfWork.AttendanceRecords.GetByIdAsync(record.Id);
         return _mapper.Map<AttendanceRecordDto>(savedRecord ?? record);
@@ -117,19 +135,155 @@ public class AttendanceService : IAttendanceService
             return null;
         }
 
-        todayRecord.DepartureTime = DateTime.UtcNow;
+        var outUtc = DateTime.UtcNow;
+        todayRecord.DepartureTime = outUtc;
+
+        var vnArrival = TimeZoneHelper.GetVietnamTime(todayRecord.ArrivalTime);
+        var vnDeparture = TimeZoneHelper.GetVietnamTime(outUtc);
+        var vnDate = DateOnly.FromDateTime(vnArrival);
+
+        var shift = todayRecord.WorkShift ?? await ResolveEffectiveShiftAsync(employeeId, vnDate);
+
+        if (vnDeparture.Date == vnArrival.Date)
+        {
+            var departureTimeOnly = TimeOnly.FromDateTime(vnDeparture);
+            if (departureTimeOnly < shift.EndTime)
+            {
+                todayRecord.EarlyLeaveMinutes = Math.Max(0, (int)Math.Ceiling((shift.EndTime - departureTimeOnly).TotalMinutes));
+                if (todayRecord.Status == AttendanceStatus.Present)
+                {
+                    todayRecord.Status = AttendanceStatus.LeftEarly;
+                }
+            }
+            else
+            {
+                todayRecord.EarlyLeaveMinutes = 0;
+            }
+        }
+
+        todayRecord.WorkingHours = CalculateNetWorkingHours(vnArrival, vnDeparture, shift);
+
+        if (_unitOfWork.Overtime != null)
+        {
+            var approvedOt = await _unitOfWork.Overtime.GetApprovedOvertimeForDateAsync(employeeId, vnDate, trackChanges: true);
+            if (approvedOt != null)
+            {
+                var otStartDt = vnDate.ToDateTime(approvedOt.StartTime);
+                var otEndDt = vnDate.ToDateTime(approvedOt.EndTime);
+                var effectiveStart = vnArrival > otStartDt ? vnArrival : otStartDt;
+                var effectiveEnd = vnDeparture < otEndDt ? vnDeparture : otEndDt;
+
+                var actualOtHours = effectiveEnd > effectiveStart
+                    ? Math.Round((decimal)(effectiveEnd - effectiveStart).TotalHours, 2, MidpointRounding.AwayFromZero)
+                    : 0m;
+
+                todayRecord.OvertimeHours = actualOtHours;
+                approvedOt.ActualHours = actualOtHours;
+                approvedOt.UpdatedAt = outUtc;
+                _unitOfWork.Overtime.Update(approvedOt);
+            }
+        }
+
         if (!string.IsNullOrEmpty(dto.Notes))
         {
-            todayRecord.Notes = string.IsNullOrEmpty(todayRecord.Notes) 
-                ? dto.Notes 
+            todayRecord.Notes = string.IsNullOrEmpty(todayRecord.Notes)
+                ? dto.Notes
                 : $"{todayRecord.Notes} | CheckOut Note: {dto.Notes}";
         }
 
         _unitOfWork.AttendanceRecords.Update(todayRecord);
         await _unitOfWork.SaveChangesAsync();
-        _logger.LogInformation("Employee Id {EmployeeId} checked out at {DepartureTime}.", employeeId, todayRecord.DepartureTime);
+        _logger.LogInformation("Employee Id {EmployeeId} checked out at {DepartureTime}. WorkingHours: {WorkingHours}, OvertimeHours: {OvertimeHours}.",
+            employeeId, todayRecord.DepartureTime, todayRecord.WorkingHours, todayRecord.OvertimeHours);
 
         return _mapper.Map<AttendanceRecordDto>(todayRecord);
+    }
+
+    public async Task<AbsenceEvaluationResultDto> ProcessDailyAbsencesAsync(DateOnly targetDate, CancellationToken cancellationToken = default)
+    {
+        var isHoliday = await _unitOfWork.Holidays.IsHolidayAsync(targetDate, cancellationToken);
+        if (isHoliday)
+        {
+            _logger.LogInformation("Absence evaluation skipped on {Date}: designated public holiday.", targetDate);
+            return new AbsenceEvaluationResultDto
+            {
+                Date = targetDate,
+                IsHoliday = true
+            };
+        }
+
+        var activeEmployees = (await _unitOfWork.Employees.FindAsync(
+            e => e.IsActive && e.EmploymentStatus != EmploymentStatus.Terminated,
+            cancellationToken: cancellationToken)).ToList();
+
+        var alreadyRecordedIds = await _unitOfWork.AttendanceRecords.GetEmployeeIdsWithAttendanceOnDateAsync(targetDate, cancellationToken);
+        var approvedLeaveIds = await _unitOfWork.Leave.GetApprovedLeaveEmployeeIdsForDateAsync(targetDate, cancellationToken);
+        var defaultShift = await _unitOfWork.WorkShifts.GetDefaultShiftAsync(cancellationToken);
+        var schedulesByEmployeeId = _unitOfWork.EmployeeSchedules != null
+            ? await _unitOfWork.EmployeeSchedules.GetEffectiveSchedulesForDateAsync(targetDate, cancellationToken)
+            : new Dictionary<int, EmployeeSchedule>();
+
+        var (dayStartUtc, _) = TimeZoneHelper.GetDayRangeUtcInVietnam(targetDate.ToDateTime(TimeOnly.MinValue));
+
+        var absenceRecords = new List<AttendanceRecord>();
+        int exemptOnLeaveCount = 0;
+        int alreadyRecordedCount = 0;
+
+        foreach (var employee in activeEmployees)
+        {
+            if (alreadyRecordedIds.Contains(employee.Id))
+            {
+                alreadyRecordedCount++;
+                continue;
+            }
+
+            if (approvedLeaveIds.Contains(employee.Id))
+            {
+                exemptOnLeaveCount++;
+                continue;
+            }
+
+            schedulesByEmployeeId.TryGetValue(employee.Id, out var schedule);
+            if (schedule != null && !schedule.IsWorkingDay)
+            {
+                continue;
+            }
+
+            if (schedule == null && (targetDate.DayOfWeek == DayOfWeek.Saturday || targetDate.DayOfWeek == DayOfWeek.Sunday))
+            {
+                continue;
+            }
+
+            var shiftId = schedule?.WorkShiftId ?? defaultShift?.Id;
+            absenceRecords.Add(new AttendanceRecord
+            {
+                EmployeeId = employee.Id,
+                WorkShiftId = shiftId > 0 ? shiftId : null,
+                ArrivalTime = dayStartUtc,
+                Status = AttendanceStatus.Absent,
+                Notes = "Auto-evaluated: Absent without approved leave or holiday exemption.",
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+
+        if (absenceRecords.Count > 0)
+        {
+            await _unitOfWork.AttendanceRecords.AddRangeAsync(absenceRecords, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        _logger.LogInformation(
+            "Daily absence evaluation completed for {Date}: MarkedAbsent={MarkedAbsent}, ExemptOnLeave={ExemptOnLeave}, AlreadyRecorded={AlreadyRecorded}.",
+            targetDate, absenceRecords.Count, exemptOnLeaveCount, alreadyRecordedCount);
+
+        return new AbsenceEvaluationResultDto
+        {
+            Date = targetDate,
+            IsHoliday = false,
+            MarkedAbsentCount = absenceRecords.Count,
+            ExemptOnLeaveCount = exemptOnLeaveCount,
+            AlreadyRecordedCount = alreadyRecordedCount
+        };
     }
 
     public async Task<bool> DeleteAttendanceAsync(int id)
@@ -145,5 +299,65 @@ public class AttendanceService : IAttendanceService
         await _unitOfWork.SaveChangesAsync();
         _logger.LogInformation("Deleted attendance record with Id: {Id}", id);
         return true;
+    }
+
+    public static (AttendanceStatus Status, int LateMinutes) EvaluateArrival(TimeOnly arrivalTime, WorkShift shift)
+    {
+        var allowedTime = shift.StartTime.AddMinutes(shift.GracePeriodMinutes);
+        if (arrivalTime > allowedTime)
+        {
+            var lateMinutes = Math.Max(1, (int)Math.Floor((arrivalTime - shift.StartTime).TotalMinutes));
+            return (AttendanceStatus.Late, lateMinutes);
+        }
+
+        return (AttendanceStatus.Present, 0);
+    }
+
+    public static decimal CalculateNetWorkingHours(DateTime vnArrival, DateTime vnDeparture, WorkShift shift)
+    {
+        if (vnDeparture <= vnArrival)
+        {
+            return 0m;
+        }
+
+        var totalHours = (vnDeparture - vnArrival).TotalHours;
+        if (shift.BreakStart.HasValue && shift.BreakEnd.HasValue)
+        {
+            var breakStartDt = vnArrival.Date.Add(shift.BreakStart.Value.ToTimeSpan());
+            var breakEndDt = vnArrival.Date.Add(shift.BreakEnd.Value.ToTimeSpan());
+
+            var overlapStart = vnArrival > breakStartDt ? vnArrival : breakStartDt;
+            var overlapEnd = vnDeparture < breakEndDt ? vnDeparture : breakEndDt;
+
+            if (overlapEnd > overlapStart)
+            {
+                totalHours -= (overlapEnd - overlapStart).TotalHours;
+            }
+        }
+
+        return Math.Round(Math.Max(0m, (decimal)totalHours), 2, MidpointRounding.AwayFromZero);
+    }
+
+    private async Task<WorkShift> ResolveEffectiveShiftAsync(int employeeId, DateOnly vnDate, CancellationToken cancellationToken = default)
+    {
+        if (_unitOfWork.EmployeeSchedules != null)
+        {
+            var schedule = await _unitOfWork.EmployeeSchedules.GetEffectiveScheduleAsync(employeeId, vnDate, cancellationToken);
+            if (schedule?.WorkShift != null)
+            {
+                return schedule.WorkShift;
+            }
+        }
+
+        if (_unitOfWork.WorkShifts != null)
+        {
+            var defaultShift = await _unitOfWork.WorkShifts.GetDefaultShiftAsync(cancellationToken);
+            if (defaultShift != null)
+            {
+                return defaultShift;
+            }
+        }
+
+        return FallbackShift;
     }
 }

@@ -5,6 +5,13 @@ public interface IUnitOfWork : IDisposable
     IEmployeeRepository Employees { get; }
     IAttendanceRepository AttendanceRecords { get; }
     IRefreshTokenRepository RefreshTokens { get; }
+    IDepartmentRepository Departments { get; }
+    IPositionRepository Positions { get; }
+    IWorkShiftRepository WorkShifts { get; }
+    IEmployeeScheduleRepository EmployeeSchedules { get; }
+    ILeaveRepository Leave { get; }
+    IOvertimeRepository Overtime { get; }
+    IHolidayRepository Holidays { get; }
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
     Task BeginTransactionAsync(CancellationToken cancellationToken = default);
     Task CommitTransactionAsync(CancellationToken cancellationToken = default);

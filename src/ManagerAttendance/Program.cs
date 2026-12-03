@@ -271,11 +271,24 @@ try
     builder.Services.AddScoped<IEmployeeRepository, EmployeeRepository>();
     builder.Services.AddScoped<IAttendanceRepository, AttendanceRepository>();
     builder.Services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
+    builder.Services.AddScoped<IDepartmentRepository, DepartmentRepository>();
+    builder.Services.AddScoped<IPositionRepository, PositionRepository>();
+    builder.Services.AddScoped<IWorkShiftRepository, WorkShiftRepository>();
+    builder.Services.AddScoped<IEmployeeScheduleRepository, EmployeeScheduleRepository>();
+    builder.Services.AddScoped<ILeaveRepository, LeaveRepository>();
+    builder.Services.AddScoped<IOvertimeRepository, OvertimeRepository>();
+    builder.Services.AddScoped<IHolidayRepository, HolidayRepository>();
     builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 
     builder.Services.AddScoped<IAuthService, AuthService>();
     builder.Services.AddScoped<IEmployeeService, EmployeeService>();
     builder.Services.AddScoped<IAttendanceService, AttendanceService>();
+    builder.Services.AddScoped<IDepartmentService, DepartmentService>();
+    builder.Services.AddScoped<IPositionService, PositionService>();
+    builder.Services.AddScoped<IWorkShiftService, WorkShiftService>();
+    builder.Services.AddScoped<IHolidayService, HolidayService>();
+    builder.Services.AddScoped<ILeaveService, LeaveService>();
+    builder.Services.AddScoped<IOvertimeService, OvertimeService>();
 
     var app = builder.Build();
 

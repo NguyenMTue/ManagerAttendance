@@ -443,4 +443,36 @@ public class EmployeeServiceTests
         result.HasNextPage.ShouldBeTrue();
         result.Items.Count.ShouldBe(1);
     }
+
+    [Test]
+    public async Task UpdateEmployeeAsync_WhenReactivatingWithoutEmploymentStatus_ShouldRestoreActiveStatus()
+    {
+        var employee = new Developer
+        {
+            Id = 50,
+            FirstName = "Test",
+            LastName = "Emp",
+            Email = "reactivate@example.com",
+            IsActive = false,
+            EmploymentStatus = EmploymentStatus.Terminated
+        };
+
+        _employeeRepoMock.Setup(r => r.GetByIdAsync(50, default)).ReturnsAsync(employee);
+        _unitOfWorkMock.Setup(u => u.SaveChangesAsync(default)).ReturnsAsync(1);
+
+        var updated = await _employeeService.UpdateEmployeeAsync(50, new UpdateEmployeeDto
+        {
+            FirstName = "Test",
+            LastName = "Emp",
+            Gender = GenderType.Male,
+            Department = DepartmentType.IT,
+            Band = BandType.Mid,
+            IsActive = true,
+            EmploymentStatus = null
+        });
+
+        updated.ShouldBeTrue();
+        employee.IsActive.ShouldBeTrue();
+        employee.EmploymentStatus.ShouldBe(EmploymentStatus.Active);
+    }
 }
