@@ -11,4 +11,6 @@ public interface IAttendanceRepository : IGenericRepository<AttendanceRecord>
     Task<IEnumerable<AttendanceRecord>> GetAttendanceWithEmployeeDetailsAsync(DateTime? date = null, bool trackChanges = false, CancellationToken cancellationToken = default);
     Task<(IReadOnlyList<AttendanceRecord> Items, int TotalCount)> GetPagedAttendanceAsync(AttendanceQueryParameters queryParams, CancellationToken cancellationToken = default);
     Task<HashSet<int>> GetEmployeeIdsWithAttendanceOnDateAsync(DateOnly date, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<AttendanceRecord>> GetUncheckedOutRecordsForDateAsync(DateOnly date, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<AttendanceRecord>> GetRecordsForPeriodAsync(DateOnly fromDate, DateOnly toDate, int? departmentId = null, int? employeeId = null, CancellationToken cancellationToken = default);
 }

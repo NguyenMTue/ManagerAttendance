@@ -11,11 +11,25 @@ public class LeaveService : ILeaveService
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMapper _mapper;
+    private readonly IDistributedLockService? _lockService;
+    private readonly INotificationService? _notificationService;
+    private readonly ICacheService? _cacheService;
+    private readonly ILogger<LeaveService>? _logger;
 
-    public LeaveService(IUnitOfWork unitOfWork, IMapper mapper)
+    public LeaveService(
+        IUnitOfWork unitOfWork,
+        IMapper mapper,
+        IDistributedLockService? lockService = null,
+        INotificationService? notificationService = null,
+        ICacheService? cacheService = null,
+        ILogger<LeaveService>? logger = null)
     {
         _unitOfWork = unitOfWork;
         _mapper = mapper;
+        _lockService = lockService;
+        _notificationService = notificationService;
+        _cacheService = cacheService;
+        _logger = logger;
     }
 
     public async Task<IReadOnlyList<LeaveTypeDto>> GetLeaveTypesAsync(bool includeInactive = false, CancellationToken cancellationToken = default)
@@ -208,6 +222,15 @@ public class LeaveService : ILeaveService
             throw new ForbiddenAccessException("Approver employee profile is required.");
         }
 
+        await using var approveLock = _lockService != null
+            ? await _lockService.AcquireLockAsync(CacheKeys.LeaveApproveLock(requestId), TimeSpan.FromSeconds(15), cancellationToken)
+            : null;
+
+        if (_lockService != null && approveLock == null)
+        {
+            throw new ConflictException("This leave request is currently being processed by another reviewer.");
+        }
+
         var updatedId = await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
             var request = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, trackChanges: true, ct)
@@ -316,6 +339,39 @@ public class LeaveService : ILeaveService
         }, cancellationToken);
 
         var updated = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(updatedId, cancellationToken: cancellationToken);
+        await InvalidateDashboardKpiCacheAsync(updated?.EmployeeId, updated?.Employee?.DepartmentId, cancellationToken);
+
+        if (_notificationService != null && updated?.Employee != null && !string.IsNullOrWhiteSpace(updated.Employee.UserId))
+        {
+            try
+            {
+                var (title, message, type) = updated.Status == RequestStatus.PendingExecutive
+                    ? (
+                        "Đơn nghỉ phép chờ Giám đốc duyệt",
+                        $"Đơn nghỉ phép #{updated.Id} ({updated.StartDate:dd/MM/yyyy} - {updated.EndDate:dd/MM/yyyy}) đã được Quản lý thông qua và chuyển lên Giám đốc.",
+                        "LeavePendingExecutive"
+                    )
+                    : (
+                        "Đơn nghỉ phép đã được duyệt",
+                        $"Đơn nghỉ phép từ {updated.StartDate:dd/MM/yyyy} đến {updated.EndDate:dd/MM/yyyy} ({updated.TotalDays} ngày) đã được phê duyệt.",
+                        "LeaveApproved"
+                    );
+
+                await _notificationService.NotifyUserAsync(
+                    updated.Employee.UserId,
+                    title,
+                    message,
+                    type,
+                    "LeaveRequest",
+                    updated.Id,
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Failed to dispatch leave approval notification for request {RequestId}.", updated.Id);
+            }
+        }
+
         return _mapper.Map<LeaveRequestDto>(updated!);
     }
 
@@ -329,6 +385,15 @@ public class LeaveService : ILeaveService
         if (!isDirectorOrAdmin && !approverEmployeeId.HasValue)
         {
             throw new ForbiddenAccessException("Approver employee profile is required.");
+        }
+
+        await using var rejectLock = _lockService != null
+            ? await _lockService.AcquireLockAsync(CacheKeys.LeaveApproveLock(requestId), TimeSpan.FromSeconds(15), cancellationToken)
+            : null;
+
+        if (_lockService != null && rejectLock == null)
+        {
+            throw new ConflictException("This leave request is currently being processed by another reviewer.");
         }
 
         var request = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, trackChanges: true, cancellationToken)
@@ -369,7 +434,33 @@ public class LeaveService : ILeaveService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var updated = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, cancellationToken: cancellationToken);
-        return _mapper.Map<LeaveRequestDto>(updated ?? request);
+        var resultEntity = updated ?? request;
+        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, cancellationToken);
+
+        if (_notificationService != null && resultEntity.Employee != null && !string.IsNullOrWhiteSpace(resultEntity.Employee.UserId))
+        {
+            try
+            {
+                var notesSuffix = string.IsNullOrWhiteSpace(resultEntity.ApproverNotes)
+                    ? string.Empty
+                    : $" Lý do: {resultEntity.ApproverNotes}";
+
+                await _notificationService.NotifyUserAsync(
+                    resultEntity.Employee.UserId,
+                    "Đơn nghỉ phép bị từ chối",
+                    $"Đơn nghỉ phép từ {resultEntity.StartDate:dd/MM/yyyy} đến {resultEntity.EndDate:dd/MM/yyyy} đã bị từ chối.{notesSuffix}",
+                    "LeaveRejected",
+                    "LeaveRequest",
+                    resultEntity.Id,
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Failed to dispatch leave rejection notification for request {RequestId}.", resultEntity.Id);
+            }
+        }
+
+        return _mapper.Map<LeaveRequestDto>(resultEntity);
     }
 
     public async Task<LeaveRequestDto> CancelRequestAsync(int requestId, int callerEmployeeId, bool isPrivilegedAdmin, CancellationToken cancellationToken = default)
@@ -410,5 +501,28 @@ public class LeaveService : ILeaveService
             }
         }
         return result;
+    }
+
+    private async Task InvalidateDashboardKpiCacheAsync(int? employeeId, int? departmentId, CancellationToken cancellationToken)
+    {
+        if (_cacheService == null)
+        {
+            return;
+        }
+
+        var vnToday = DateOnly.FromDateTime(TimeZoneHelper.CurrentVietnamTime);
+        var keys = new List<string> { CacheKeys.DashboardKpi("org", vnToday) };
+
+        if (employeeId.HasValue)
+        {
+            keys.Add(CacheKeys.DashboardKpi($"emp:{employeeId.Value}", vnToday));
+        }
+
+        if (departmentId.HasValue)
+        {
+            keys.Add(CacheKeys.DashboardKpi($"dept:{departmentId.Value}", vnToday));
+        }
+
+        await _cacheService.RemoveManyAsync(keys, cancellationToken);
     }
 }
