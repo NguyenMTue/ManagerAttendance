@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using AutoMapper;
 using ManagerAttendance.Common;
 using ManagerAttendance.DTOs;
@@ -209,5 +210,137 @@ public class CacheAndLockServiceTests
 
         await Should.ThrowAsync<ConflictException>(() =>
             service.ApproveRequestAsync(42, approverEmployeeId: 2, isDirectorOrAdmin: false));
+    }
+
+    [Test]
+    public async Task HolidayService_CreateRecurringHoliday_ShouldInvalidateMultiYearCaches()
+    {
+        var cacheService = CreateMemoryBackedCacheService();
+        var unitOfWorkMock = new Mock<IUnitOfWork>();
+        var holidayRepoMock = new Mock<IHolidayRepository>();
+        var mapperMock = new Mock<IMapper>();
+
+        var currentYear = TimeZoneHelper.CurrentVietnamTime.Year;
+        var nextYear = currentYear + 1;
+
+        holidayRepoMock.Setup(r => r.GetByYearAsync(currentYear, default)).ReturnsAsync([]);
+        holidayRepoMock.Setup(r => r.GetByYearAsync(nextYear, default)).ReturnsAsync([]);
+        holidayRepoMock.Setup(r => r.GetByDateAsync(new DateOnly(currentYear, 5, 1), default)).ReturnsAsync((Holiday?)null);
+
+        unitOfWorkMock.Setup(u => u.Holidays).Returns(holidayRepoMock.Object);
+        unitOfWorkMock.Setup(u => u.SaveChangesAsync(default)).ReturnsAsync(1);
+
+        mapperMock.Setup(m => m.Map<List<HolidayDto>>(It.IsAny<IReadOnlyList<Holiday>>()))
+            .Returns((IReadOnlyList<Holiday> src) => src.Select(h => new HolidayDto { Id = h.Id, Name = h.Name, Date = h.Date }).ToList());
+        mapperMock.Setup(m => m.Map<HolidayDto>(It.IsAny<Holiday>()))
+            .Returns((Holiday h) => new HolidayDto { Id = h.Id, Name = h.Name, Date = h.Date, IsRecurringAnnually = h.IsRecurringAnnually });
+
+        var service = new HolidayService(unitOfWorkMock.Object, mapperMock.Object, cacheService);
+
+        await service.GetByYearAsync(currentYear);
+        await service.GetByYearAsync(nextYear);
+
+        await service.CreateAsync(new CreateHolidayDto
+        {
+            Name = "May Day",
+            Date = new DateOnly(currentYear, 5, 1),
+            IsRecurringAnnually = true
+        });
+
+        await service.GetByYearAsync(currentYear);
+        await service.GetByYearAsync(nextYear);
+
+        holidayRepoMock.Verify(r => r.GetByYearAsync(currentYear, default), Times.Exactly(2));
+        holidayRepoMock.Verify(r => r.GetByYearAsync(nextYear, default), Times.Exactly(2));
+    }
+
+    [Test]
+    public async Task AttendanceService_CheckOutAsync_WhenLockBusy_ShouldThrowConflictException()
+    {
+        var unitOfWorkMock = new Mock<IUnitOfWork>();
+        var lockServiceMock = new Mock<IDistributedLockService>();
+
+        lockServiceMock
+            .Setup(l => l.AcquireLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IAsyncDisposable?)null);
+
+        var service = new AttendanceService(
+            unitOfWorkMock.Object,
+            new Mock<IMapper>().Object,
+            new Mock<ILogger<AttendanceService>>().Object,
+            lockServiceMock.Object);
+
+        await Should.ThrowAsync<ConflictException>(() => service.CheckOutAsync(new CheckOutDto { EmployeeId = 1 }));
+    }
+
+    [Test]
+    public async Task LeaveAndOvertimeService_CancelRequestAsync_WhenLockBusy_ShouldThrowConflictException()
+    {
+        var unitOfWorkMock = new Mock<IUnitOfWork>();
+        var lockServiceMock = new Mock<IDistributedLockService>();
+
+        lockServiceMock
+            .Setup(l => l.AcquireLockAsync("lock:leave:approve:42", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IAsyncDisposable?)null);
+        lockServiceMock
+            .Setup(l => l.AcquireLockAsync("lock:overtime:approve:77", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IAsyncDisposable?)null);
+
+        var leaveService = new LeaveService(unitOfWorkMock.Object, new Mock<IMapper>().Object, lockServiceMock.Object);
+        var overtimeService = new OvertimeService(unitOfWorkMock.Object, new Mock<IMapper>().Object, lockServiceMock.Object);
+
+        await Should.ThrowAsync<ConflictException>(() =>
+            leaveService.CancelRequestAsync(42, callerEmployeeId: 1, isPrivilegedAdmin: false));
+        await Should.ThrowAsync<ConflictException>(() =>
+            overtimeService.CancelRequestAsync(77, callerEmployeeId: 1, isPrivilegedAdmin: false));
+    }
+
+    [Test]
+    public async Task AttendanceService_ProcessDailyAbsencesAsync_WhenAbsencesMarked_ShouldInvalidateDashboardKpiCaches()
+    {
+        var workDate = new DateOnly(2026, 12, 2); // Wednesday
+        var unitOfWorkMock = new Mock<IUnitOfWork>();
+        var holidayRepoMock = new Mock<IHolidayRepository>();
+        var employeeRepoMock = new Mock<IEmployeeRepository>();
+        var attendanceRepoMock = new Mock<IAttendanceRepository>();
+        var leaveRepoMock = new Mock<ILeaveRepository>();
+        var workShiftRepoMock = new Mock<IWorkShiftRepository>();
+        var scheduleRepoMock = new Mock<IEmployeeScheduleRepository>();
+        var cacheServiceMock = new Mock<ICacheService>();
+
+        holidayRepoMock.Setup(r => r.IsHolidayAsync(workDate, default)).ReturnsAsync(false);
+        employeeRepoMock.Setup(r => r.FindAsync(It.IsAny<Expression<Func<Employee, bool>>>(), false, default))
+            .ReturnsAsync([new Developer { Id = 9, DepartmentId = 3, IsActive = true, EmploymentStatus = EmploymentStatus.Active }]);
+        attendanceRepoMock.Setup(r => r.GetEmployeeIdsWithAttendanceOnDateAsync(workDate, default)).ReturnsAsync([]);
+        leaveRepoMock.Setup(r => r.GetApprovedLeaveEmployeeIdsForDateAsync(workDate, default)).ReturnsAsync([]);
+        workShiftRepoMock.Setup(r => r.GetDefaultShiftAsync(default)).ReturnsAsync(new WorkShift { Id = 1 });
+        scheduleRepoMock.Setup(r => r.GetEffectiveSchedulesForDateAsync(workDate, default))
+            .ReturnsAsync(new Dictionary<int, EmployeeSchedule>());
+
+        unitOfWorkMock.Setup(u => u.Holidays).Returns(holidayRepoMock.Object);
+        unitOfWorkMock.Setup(u => u.Employees).Returns(employeeRepoMock.Object);
+        unitOfWorkMock.Setup(u => u.AttendanceRecords).Returns(attendanceRepoMock.Object);
+        unitOfWorkMock.Setup(u => u.Leave).Returns(leaveRepoMock.Object);
+        unitOfWorkMock.Setup(u => u.WorkShifts).Returns(workShiftRepoMock.Object);
+        unitOfWorkMock.Setup(u => u.EmployeeSchedules).Returns(scheduleRepoMock.Object);
+        unitOfWorkMock.Setup(u => u.SaveChangesAsync(default)).ReturnsAsync(1);
+
+        var service = new AttendanceService(
+            unitOfWorkMock.Object,
+            new Mock<IMapper>().Object,
+            new Mock<ILogger<AttendanceService>>().Object,
+            cacheService: cacheServiceMock.Object);
+
+        var result = await service.ProcessDailyAbsencesAsync(workDate);
+
+        result.MarkedAbsentCount.ShouldBe(1);
+        cacheServiceMock.Verify(
+            c => c.RemoveManyAsync(
+                It.Is<IEnumerable<string>>(keys =>
+                    keys.Contains(CacheKeys.DashboardKpi("org", workDate)) &&
+                    keys.Contains(CacheKeys.DashboardKpi("emp:9", workDate)) &&
+                    keys.Contains(CacheKeys.DashboardKpi("dept:3", workDate))),
+                default),
+            Times.Once);
     }
 }

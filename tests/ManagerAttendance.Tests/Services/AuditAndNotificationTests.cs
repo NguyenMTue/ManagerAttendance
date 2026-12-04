@@ -23,9 +23,13 @@ namespace ManagerAttendance.Tests.Services;
 [TestFixture]
 public class AuditAndNotificationTests
 {
-    private static ApplicationDbContext CreateAuditedContext(string? userId, string? userEmail)
+    private static ApplicationDbContext CreateAuditedContext(string? userId, string? userEmail, string? forwardedFor = null)
     {
         var httpContext = new DefaultHttpContext();
+        if (!string.IsNullOrWhiteSpace(forwardedFor))
+        {
+            httpContext.Request.Headers["X-Forwarded-For"] = forwardedFor;
+        }
         if (!string.IsNullOrWhiteSpace(userId))
         {
             var identity = new ClaimsIdentity(
@@ -134,6 +138,55 @@ public class AuditAndNotificationTests
         logs[4].OldValues.ShouldNotBeNull();
 
         logs.Any(l => l.EntityName == nameof(Notification) || l.EntityName == nameof(AuditLog)).ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task AuditInterceptor_TphEmployeeEscalationAndForwardedIp_ShouldNormalizeAndCaptureCorrectly()
+    {
+        await using var context = CreateAuditedContext("mgr-1", "mgr@attendance.com", "203.0.113.10, 10.0.0.1");
+
+        var dev = new Developer
+        {
+            FirstName = "Dev",
+            LastName = "One",
+            Email = "dev1@attendance.com"
+        };
+        context.Employees.Add(dev);
+        await context.SaveChangesAsync();
+
+        dev.FirstName = "DevUpdated";
+        await context.SaveChangesAsync();
+
+        var longLeave = new LeaveRequest
+        {
+            EmployeeId = 1,
+            LeaveTypeId = 1,
+            StartDate = new DateOnly(2026, 6, 1),
+            EndDate = new DateOnly(2026, 6, 6),
+            TotalDays = 5m,
+            Reason = "Extended",
+            Status = RequestStatus.Pending
+        };
+        context.LeaveRequests.Add(longLeave);
+        await context.SaveChangesAsync();
+
+        longLeave.Status = RequestStatus.PendingExecutive;
+        await context.SaveChangesAsync();
+
+        var logs = await context.AuditLogs.OrderBy(a => a.Id).ToListAsync();
+        logs.Count.ShouldBe(4);
+
+        logs[0].EntityName.ShouldBe(nameof(Employee));
+        logs[0].Action.ShouldBe("Create");
+        logs[0].IpAddress.ShouldBe("203.0.113.10");
+
+        logs[1].EntityName.ShouldBe(nameof(Employee));
+        logs[1].Action.ShouldBe("Update");
+        logs[1].IpAddress.ShouldBe("203.0.113.10");
+
+        logs[3].EntityName.ShouldBe(nameof(LeaveRequest));
+        logs[3].Action.ShouldBe("Approve");
+        logs[3].IpAddress.ShouldBe("203.0.113.10");
     }
 
     [Test]

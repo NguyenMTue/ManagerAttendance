@@ -43,6 +43,21 @@ public class NotificationRepository : GenericRepository<Notification>, INotifica
             .CountAsync(n => n.UserId == userId && !n.IsRead, cancellationToken);
     }
 
+    public async Task<bool> ExistsAsync(
+        string userId,
+        string type,
+        string? relatedEntity,
+        int? relatedEntityId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _dbSet.AsNoTracking().AnyAsync(
+            n => n.UserId == userId
+                 && n.Type == type
+                 && n.RelatedEntity == relatedEntity
+                 && n.RelatedEntityId == relatedEntityId,
+            cancellationToken);
+    }
+
     public async Task<int> MarkAllAsReadAsync(string userId, CancellationToken cancellationToken = default)
     {
         var unread = await _dbSet

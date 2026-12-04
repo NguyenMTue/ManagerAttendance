@@ -88,6 +88,72 @@ public class BackgroundJobsAndReportTests
     }
 
     [Test]
+    public async Task AttendanceRecurringJobs_RunDailyEndOfDayProcessing_ShouldSkipAlreadyNotifiedForgotCheckOut()
+    {
+        var attendanceServiceMock = new Mock<IAttendanceService>();
+        var unitOfWorkMock = new Mock<IUnitOfWork>();
+        var attendanceRepoMock = new Mock<IAttendanceRepository>();
+        var notificationRepoMock = new Mock<INotificationRepository>();
+        var notificationServiceMock = new Mock<INotificationService>();
+
+        var targetDate = new DateOnly(2026, 12, 3);
+        attendanceServiceMock
+            .Setup(s => s.ProcessDailyAbsencesAsync(targetDate, default))
+            .ReturnsAsync(new AbsenceEvaluationResultDto { Date = targetDate });
+
+        var dayStartUtc = TimeZoneHelper.GetDayRangeUtcInVietnam(targetDate.ToDateTime(TimeOnly.MinValue)).StartUtc;
+        var uncheckedRecords = new List<AttendanceRecord>
+        {
+            new()
+            {
+                Id = 10,
+                EmployeeId = 3,
+                ArrivalTime = dayStartUtc.AddHours(8),
+                Status = AttendanceStatus.Present,
+                Employee = new Developer { Id = 3, UserId = "user-3", FirstName = "Minh", LastName = "Le" }
+            },
+            new()
+            {
+                Id = 11,
+                EmployeeId = 4,
+                ArrivalTime = dayStartUtc.AddHours(9),
+                Status = AttendanceStatus.Late,
+                Employee = new Developer { Id = 4, UserId = "user-4", FirstName = "Lan", LastName = "Pham" }
+            }
+        };
+
+        attendanceRepoMock
+            .Setup(r => r.GetUncheckedOutRecordsForDateAsync(targetDate, default))
+            .ReturnsAsync(uncheckedRecords);
+
+        notificationRepoMock
+            .Setup(r => r.ExistsAsync("user-3", "ForgotCheckOut", "AttendanceRecord", 10, default))
+            .ReturnsAsync(true);
+        notificationRepoMock
+            .Setup(r => r.ExistsAsync("user-4", "ForgotCheckOut", "AttendanceRecord", 11, default))
+            .ReturnsAsync(false);
+
+        unitOfWorkMock.Setup(u => u.AttendanceRecords).Returns(attendanceRepoMock.Object);
+        unitOfWorkMock.Setup(u => u.Notifications).Returns(notificationRepoMock.Object);
+
+        var job = new AttendanceRecurringJobs(
+            attendanceServiceMock.Object,
+            unitOfWorkMock.Object,
+            notificationServiceMock.Object,
+            new Mock<ILogger<AttendanceRecurringJobs>>().Object);
+
+        var summary = await job.RunDailyEndOfDayProcessingAsync(targetDate);
+
+        summary.ForgotCheckOutAlertCount.ShouldBe(1);
+        notificationServiceMock.Verify(
+            n => n.NotifyUserAsync("user-3", It.IsAny<string>(), It.IsAny<string>(), "ForgotCheckOut", "AttendanceRecord", 10, default),
+            Times.Never);
+        notificationServiceMock.Verify(
+            n => n.NotifyUserAsync("user-4", It.IsAny<string>(), It.IsAny<string>(), "ForgotCheckOut", "AttendanceRecord", 11, default),
+            Times.Once);
+    }
+
+    [Test]
     public async Task TokenCleanupJob_ShouldDeleteExpiredAndOldRevokedTokensWhileKeepingActiveOnes()
     {
         await using var context = CreateInMemoryContext();
@@ -256,6 +322,77 @@ public class BackgroundJobsAndReportTests
         await using (pdfExport.Content)
         {
             pdfExport.ContentType.ShouldBe("application/pdf");
+            pdfExport.Content.Length.ShouldBeGreaterThan(500);
+            var header = new byte[5];
+            await pdfExport.Content.ReadExactlyAsync(header, 0, 5);
+            Encoding.ASCII.GetString(header).ShouldBe("%PDF-");
+        }
+    }
+
+    [Test]
+    public async Task ReportService_MonthlyTimesheetAndExports_ShouldExcludeHolidaysNeutralizeCsvAndRenderVietnamesePdf()
+    {
+        await using var context = CreateInMemoryContext();
+
+        context.Departments.Add(new Department { Id = 1, Code = "HR", Name = "-HR", IsActive = true });
+        context.Positions.Add(new Position { Id = 1, Code = "LEAD", Name = "@Lead", Level = 4 });
+        context.LeaveTypes.Add(new LeaveType { Id = 1, Code = "AL", Name = "Annual Leave", DefaultDaysPerYear = 12, RequiresBalance = true, IsActive = true });
+
+        context.Employees.Add(new Developer
+        {
+            Id = 1,
+            UserId = "u1",
+            EmployeeCode = "=SUM(A1:A2)",
+            FirstName = "+Nguyễn",
+            LastName = "Minh Tuệ",
+            Email = "@foo@attendance.com",
+            DepartmentId = 1,
+            PositionId = 1,
+            Department = DepartmentType.HR,
+            IsActive = true,
+            EmploymentStatus = EmploymentStatus.Active
+        });
+
+        // 2026-05-01 (Fri, fixed holiday) and 2026-05-04 (Mon, recurring annual holiday)
+        context.Holidays.AddRange(
+            new Holiday { Id = 1, Name = "Labor Day", Date = new DateOnly(2026, 5, 1), IsRecurringAnnually = false },
+            new Holiday { Id = 2, Name = "Company Founder Day", Date = new DateOnly(2020, 5, 4), IsRecurringAnnually = true });
+
+        // Leave from Fri 2026-05-01 to Wed 2026-05-06: excludes Fri (holiday), Sat/Sun (weekend), Mon (recurring holiday) => 2 days
+        context.LeaveRequests.Add(new LeaveRequest
+        {
+            Id = 1,
+            EmployeeId = 1,
+            LeaveTypeId = 1,
+            StartDate = new DateOnly(2026, 5, 1),
+            EndDate = new DateOnly(2026, 5, 6),
+            TotalDays = 2m,
+            Reason = "Vacation",
+            Status = RequestStatus.Approved
+        });
+        await context.SaveChangesAsync();
+
+        var service = new ReportService(context);
+
+        var report = await service.GetMonthlyTimesheetAsync(2026, 5);
+        report.Rows.Count.ShouldBe(1);
+        report.Rows[0].LeaveDays.ShouldBe(2);
+
+        var csvExport = await service.ExportMonthlyTimesheetCsvAsync(2026, 5);
+        await using (csvExport.Content)
+        {
+            using var reader = new StreamReader(csvExport.Content, Encoding.UTF8);
+            var csvText = await reader.ReadToEndAsync();
+            csvText.ShouldContain("'=SUM(A1:A2)");
+            csvText.ShouldContain("'+Nguyễn Minh Tuệ");
+            csvText.ShouldContain("'@foo@attendance.com");
+            csvText.ShouldContain("'-HR");
+            csvText.ShouldContain("'@Lead");
+        }
+
+        var pdfExport = await service.ExportMonthlyTimesheetPdfAsync(2026, 5);
+        await using (pdfExport.Content)
+        {
             pdfExport.Content.Length.ShouldBeGreaterThan(500);
             var header = new byte[5];
             await pdfExport.Content.ReadExactlyAsync(header, 0, 5);

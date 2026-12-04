@@ -205,6 +205,7 @@ public class LeaveService : ILeaveService
 
         await _unitOfWork.Leave.AddRequestAsync(request, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await InvalidateDashboardKpiCacheAsync(employeeId, employee.DepartmentId, cancellationToken);
 
         var created = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(request.Id, cancellationToken: cancellationToken);
         return _mapper.Map<LeaveRequestDto>(created ?? request);
@@ -465,6 +466,15 @@ public class LeaveService : ILeaveService
 
     public async Task<LeaveRequestDto> CancelRequestAsync(int requestId, int callerEmployeeId, bool isPrivilegedAdmin, CancellationToken cancellationToken = default)
     {
+        await using var cancelLock = _lockService != null
+            ? await _lockService.AcquireLockAsync(CacheKeys.LeaveApproveLock(requestId), TimeSpan.FromSeconds(15), cancellationToken)
+            : null;
+
+        if (_lockService != null && cancelLock == null)
+        {
+            throw new ConflictException("This leave request is currently being processed by another reviewer.");
+        }
+
         var request = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, trackChanges: true, cancellationToken)
             ?? throw new KeyNotFoundException($"LeaveRequest with Id {requestId} not found.");
 
@@ -485,7 +495,9 @@ public class LeaveService : ILeaveService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var updated = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, cancellationToken: cancellationToken);
-        return _mapper.Map<LeaveRequestDto>(updated ?? request);
+        var resultEntity = updated ?? request;
+        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, cancellationToken);
+        return _mapper.Map<LeaveRequestDto>(resultEntity);
     }
 
     private static Dictionary<int, decimal> CalculateWorkingDaysByYear(DateOnly startDate, DateOnly endDate, HashSet<DateOnly> holidayDates)

@@ -188,7 +188,7 @@ Mỗi giai đoạn chỉ được xem là hoàn thành khi đạt đầy đủ c
 - [x] Khởi động lại container `api` không làm mất dữ liệu chấm công và nhân viên vừa tạo.
 
 ### 6.2. Kiểm tra Build, API & Bảo mật (Giai đoạn 2–4)
-- [ ] `dotnet build ManagerAttendance.slnx` biên dịch sạch không lỗi.
+- [x] `dotnet build ManagerAttendance.slnx` biên dịch sạch không lỗi.
 - [ ] Tài khoản `Employee` không thể tự đăng ký `Admin`, không thể xem `GET /api/employee/{id}` hay `GET /api/attendance/employee/{id}` của người khác (`403 Forbidden`), và không bị `403` ở trang Dashboard.
 - [ ] Luồng Refresh Token, Check-in/Check-out theo ca làm việc, duyệt đơn Leave/OT có Transaction, Redis Cache, Hangfire job và SignalR notification hoạt động đúng theo kịch bản nghiệp vụ.
 
