@@ -99,17 +99,17 @@ Bảng đối chiếu các thay đổi bắt buộc để chuyển đổi Databa
 - [x] Xây dựng `ReportsController` & Dịch vụ xuất báo cáo: tổng hợp KPI Dashboard theo từng Role, xuất bảng công tháng ra **Excel (.xlsx)**, **CSV** và **PDF** theo cơ chế streaming.
 
 ### Giai đoạn 5: Hoàn thiện Frontend (`Next.js WebUI`)
-- [ ] Sửa lỗi `dashboard/page.tsx`: tách giao diện và API gọi theo từng Role (Employee dùng dữ liệu cá nhân, tránh gọi API Admin/Manager gây lỗi `403`); sửa logic đếm KPI theo ngày hôm nay lấy từ API `/api/reports/dashboard`.
-- [ ] Nâng cấp xác thực Frontend: xử lý interceptor tự động refresh token khi nhận `401`, bổ sung Next.js `middleware.ts` bảo vệ route và chuẩn hóa phân quyền menu trên `Sidebar.tsx`.
-- [ ] Bổ sung giao diện cho các module mới:
+- [x] Sửa lỗi `dashboard/page.tsx`: tách giao diện và API gọi theo từng Role (Employee dùng dữ liệu cá nhân, tránh gọi API Admin/Manager gây lỗi `403`); sửa logic đếm KPI theo ngày hôm nay lấy từ API `/api/reports/dashboard`.
+- [x] Nâng cấp xác thực Frontend: xử lý interceptor tự động refresh token khi nhận `401`, bổ sung Next.js `middleware.ts` bảo vệ route và chuẩn hóa phân quyền menu trên `Sidebar.tsx`.
+- [x] Bổ sung giao diện cho các module mới:
   - Quản lý Phòng ban & Chức vụ (`/departments`, `/positions`).
   - Quản lý Ca làm việc, Lịch trực & Ngày lễ (`/shifts`, `/holidays`).
   - Đăng ký & Phê duyệt Nghỉ phép / Tăng ca (`/leave`, `/overtime`).
   - Báo cáo & Xuất bảng công Excel/PDF (`/reports`).
   - Hồ sơ cá nhân & Đổi mật khẩu (`/profile`).
   - Nhật ký hệ thống Audit Logs (`/audit-logs` - Admin/Director).
-- [ ] Tích hợp **NotificationDropdown** kết nối SignalR WebSocket và hệ thống Toast thông báo toàn cục.
-- [ ] Nâng cấp toàn bộ bảng dữ liệu (`employees`, `attendance-management`) hỗ trợ tìm kiếm, bộ lọc đa tiêu chí và phân trang server-side.
+- [x] Tích hợp **NotificationDropdown** kết nối SignalR WebSocket và hệ thống Toast thông báo toàn cục.
+- [x] Nâng cấp toàn bộ bảng dữ liệu (`employees`, `attendance-management`) hỗ trợ tìm kiếm, bộ lọc đa tiêu chí và phân trang server-side.
 
 ### Giai đoạn 6: Kiểm thử, CI/CD & Tài liệu
 - [ ] Mở rộng **Unit Tests** (`NUnit`, `Moq`, `Shouldly`) bao phủ toàn bộ logic mới: Auth/RefreshToken, tính công theo `WorkShift`, trừ quỹ phép có transaction, tính giờ OT, validation.
