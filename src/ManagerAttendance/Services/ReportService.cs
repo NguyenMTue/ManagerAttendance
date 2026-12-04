@@ -17,6 +17,7 @@ public class ReportService : IReportService
     static ReportService()
     {
         QuestPDF.Settings.License = LicenseType.Community;
+        QuestPDF.Settings.CheckIfAllTextGlyphsAreAvailable = false;
     }
 
     private readonly ApplicationDbContext _context;
@@ -151,6 +152,24 @@ public class ReportService : IReportService
                              && lr.EndDate >= monthStart)
                 .ToListAsync(cancellationToken);
 
+        var holidayRecords = empIds.Count == 0
+            ? new List<Holiday>()
+            : await _context.Holidays.AsNoTracking()
+                .Where(h => (h.Date >= monthStart && h.Date <= monthEnd) || h.IsRecurringAnnually)
+                .ToListAsync(cancellationToken);
+
+        var holidayDates = new HashSet<DateOnly>();
+        if (holidayRecords.Count > 0)
+        {
+            for (var d = monthStart; d <= monthEnd; d = d.AddDays(1))
+            {
+                if (holidayRecords.Any(h => h.Date == d || (h.IsRecurringAnnually && h.Date.Month == d.Month && h.Date.Day == d.Day)))
+                {
+                    holidayDates.Add(d);
+                }
+            }
+        }
+
         var recordsByEmp = records.GroupBy(r => r.EmployeeId).ToDictionary(g => g.Key, g => g.ToList());
         var leavesByEmp = approvedLeaves.GroupBy(l => l.EmployeeId).ToDictionary(g => g.Key, g => g.ToList());
 
@@ -167,7 +186,7 @@ public class ReportService : IReportService
             var lateDays = empRecords.Count(r => r.Status == AttendanceStatus.Late || r.LateMinutes > 0);
             var leftEarlyDays = empRecords.Count(r => r.Status == AttendanceStatus.LeftEarly || r.EarlyLeaveMinutes > 0);
             var absentDays = empRecords.Count(r => r.Status == AttendanceStatus.Absent);
-            var leaveDays = CountLeaveWorkingDaysInPeriod(empLeaves, monthStart, monthEnd);
+            var leaveDays = CountLeaveWorkingDaysInPeriod(empLeaves, monthStart, monthEnd, holidayDates);
 
             rows.Add(new MonthlyTimesheetRowDto
             {
@@ -303,7 +322,7 @@ public class ReportService : IReportService
             {
                 page.Size(PageSizes.A4.Landscape());
                 page.Margin(24);
-                page.DefaultTextStyle(x => x.FontSize(8.5f).FontFamily(Fonts.Arial));
+                page.DefaultTextStyle(x => x.FontSize(8.5f));
 
                 page.Header().Column(col =>
                 {
@@ -574,7 +593,11 @@ public class ReportService : IReportService
                 cancellationToken);
     }
 
-    private static int CountLeaveWorkingDaysInPeriod(List<LeaveRequest> leaves, DateOnly periodStart, DateOnly periodEnd)
+    private static int CountLeaveWorkingDaysInPeriod(
+        List<LeaveRequest> leaves,
+        DateOnly periodStart,
+        DateOnly periodEnd,
+        HashSet<DateOnly> holidayDates)
     {
         if (leaves.Count == 0)
         {
@@ -588,7 +611,9 @@ public class ReportService : IReportService
             var to = leave.EndDate < periodEnd ? leave.EndDate : periodEnd;
             for (var d = from; d <= to; d = d.AddDays(1))
             {
-                if (d.DayOfWeek != DayOfWeek.Saturday && d.DayOfWeek != DayOfWeek.Sunday)
+                if (d.DayOfWeek != DayOfWeek.Saturday &&
+                    d.DayOfWeek != DayOfWeek.Sunday &&
+                    !holidayDates.Contains(d))
                 {
                     uniqueDates.Add(d);
                 }
@@ -605,12 +630,18 @@ public class ReportService : IReportService
             return string.Empty;
         }
 
-        if (value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
+        var sanitized = value;
+        if (sanitized[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
         {
-            return $"\"{value.Replace("\"", "\"\"")}\"";
+            sanitized = "'" + sanitized;
         }
 
-        return value;
+        if (sanitized.Contains(',') || sanitized.Contains('"') || sanitized.Contains('\n') || sanitized.Contains('\r'))
+        {
+            return $"\"{sanitized.Replace("\"", "\"\"")}\"";
+        }
+
+        return sanitized;
     }
 
     private sealed class TimesheetExportRow

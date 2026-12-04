@@ -100,4 +100,50 @@ public class ValidatorTests
         result.Errors.ShouldContain(e => e.PropertyName == nameof(ChangePasswordDto.NewPassword));
         result.Errors.ShouldContain(e => e.PropertyName == nameof(ChangePasswordDto.ConfirmNewPassword));
     }
+
+    [Test]
+    public void AuditLogQueryParametersValidator_WhenInvalidOrValid_ShouldValidateProperly()
+    {
+        var validator = new AuditLogQueryParametersValidator();
+
+        var invalid = validator.Validate(new AuditLogQueryParameters
+        {
+            Page = 0,
+            PageSize = 150,
+            FromDate = new DateTime(2026, 12, 10),
+            ToDate = new DateTime(2026, 12, 5)
+        });
+        invalid.IsValid.ShouldBeFalse();
+        invalid.Errors.Count.ShouldBe(3);
+
+        var valid = validator.Validate(new AuditLogQueryParameters
+        {
+            Page = 1,
+            PageSize = 50,
+            FromDate = new DateTime(2026, 12, 1),
+            ToDate = new DateTime(2026, 12, 5)
+        });
+        valid.IsValid.ShouldBeTrue();
+    }
+
+    [Test]
+    public void NotificationQueryParametersValidator_WhenOutOfRangeOrValid_ShouldValidateProperly()
+    {
+        var validator = new NotificationQueryParametersValidator();
+
+        var invalid = validator.Validate(new NotificationQueryParameters
+        {
+            Page = -1,
+            PageSize = 0
+        });
+        invalid.IsValid.ShouldBeFalse();
+        invalid.Errors.Count.ShouldBe(2);
+
+        var valid = validator.Validate(new NotificationQueryParameters
+        {
+            Page = 2,
+            PageSize = 20
+        });
+        valid.IsValid.ShouldBeTrue();
+    }
 }

@@ -100,6 +100,7 @@ public class OvertimeService : IOvertimeService
 
         await _unitOfWork.Overtime.AddAsync(request, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await InvalidateDashboardKpiCacheAsync(employeeId, employee.DepartmentId, cancellationToken);
 
         var created = await _unitOfWork.Overtime.GetByIdWithDetailsAsync(request.Id, cancellationToken: cancellationToken);
         return _mapper.Map<OvertimeRequestDto>(created ?? request);
@@ -198,6 +199,15 @@ public class OvertimeService : IOvertimeService
 
     public async Task<OvertimeRequestDto> CancelRequestAsync(int requestId, int callerEmployeeId, bool isPrivilegedAdmin, CancellationToken cancellationToken = default)
     {
+        await using var cancelLock = _lockService != null
+            ? await _lockService.AcquireLockAsync(CacheKeys.OvertimeApproveLock(requestId), TimeSpan.FromSeconds(15), cancellationToken)
+            : null;
+
+        if (_lockService != null && cancelLock == null)
+        {
+            throw new ConflictException("This overtime request is currently being processed by another reviewer.");
+        }
+
         var request = await _unitOfWork.Overtime.GetByIdWithDetailsAsync(requestId, trackChanges: true, cancellationToken)
             ?? throw new KeyNotFoundException($"OvertimeRequest with Id {requestId} not found.");
 
@@ -218,7 +228,9 @@ public class OvertimeService : IOvertimeService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var updated = await _unitOfWork.Overtime.GetByIdWithDetailsAsync(requestId, cancellationToken: cancellationToken);
-        return _mapper.Map<OvertimeRequestDto>(updated ?? request);
+        var resultEntity = updated ?? request;
+        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, cancellationToken);
+        return _mapper.Map<OvertimeRequestDto>(resultEntity);
     }
 
     private async Task InvalidateDashboardKpiCacheAsync(int? employeeId, int? departmentId, CancellationToken cancellationToken)

@@ -82,7 +82,7 @@ public class HolidayService : IHolidayService
 
         await _unitOfWork.Holidays.AddAsync(holiday, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await InvalidateHolidaysCacheAsync(cancellationToken, holiday.Date.Year);
+        await InvalidateHolidaysCacheAsync(cancellationToken, holiday.IsRecurringAnnually, holiday.Date.Year);
         return _mapper.Map<HolidayDto>(holiday);
     }
 
@@ -101,6 +101,7 @@ public class HolidayService : IHolidayService
         }
 
         var previousYear = holiday.Date.Year;
+        var wasRecurring = holiday.IsRecurringAnnually;
         holiday.Name = dto.Name.Trim();
         holiday.Date = dto.Date;
         holiday.IsRecurringAnnually = dto.IsRecurringAnnually;
@@ -108,7 +109,7 @@ public class HolidayService : IHolidayService
 
         _unitOfWork.Holidays.Update(holiday);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await InvalidateHolidaysCacheAsync(cancellationToken, previousYear, holiday.Date.Year);
+        await InvalidateHolidaysCacheAsync(cancellationToken, wasRecurring || holiday.IsRecurringAnnually, previousYear, holiday.Date.Year);
         return true;
     }
 
@@ -118,21 +119,38 @@ public class HolidayService : IHolidayService
         if (holiday == null) return false;
 
         var year = holiday.Date.Year;
+        var isRecurring = holiday.IsRecurringAnnually;
         _unitOfWork.Holidays.Remove(holiday);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await InvalidateHolidaysCacheAsync(cancellationToken, year);
+        await InvalidateHolidaysCacheAsync(cancellationToken, isRecurring, year);
         return true;
     }
 
-    private Task InvalidateHolidaysCacheAsync(CancellationToken cancellationToken, params int[] years)
+    private Task InvalidateHolidaysCacheAsync(
+        CancellationToken cancellationToken,
+        bool includeRecurringYearRange,
+        params int[] years)
     {
         if (_cacheService == null)
         {
             return Task.CompletedTask;
         }
 
-        var keys = new List<string> { CacheKeys.HolidaysAll };
-        keys.AddRange(years.Distinct().Select(CacheKeys.HolidaysByYear));
+        var keys = new HashSet<string>(StringComparer.Ordinal) { CacheKeys.HolidaysAll };
+        foreach (var year in years)
+        {
+            keys.Add(CacheKeys.HolidaysByYear(year));
+        }
+
+        if (includeRecurringYearRange)
+        {
+            var currentVnYear = TimeZoneHelper.CurrentVietnamTime.Year;
+            for (var y = currentVnYear - 2; y <= currentVnYear + 5; y++)
+            {
+                keys.Add(CacheKeys.HolidaysByYear(y));
+            }
+        }
+
         return _cacheService.RemoveManyAsync(keys, cancellationToken);
     }
 }

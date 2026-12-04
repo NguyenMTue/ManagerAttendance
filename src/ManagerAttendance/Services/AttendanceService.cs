@@ -169,11 +169,27 @@ public class AttendanceService : IAttendanceService
         }
 
         var employeeId = dto.EmployeeId.Value;
+        var vnToday = DateOnly.FromDateTime(TimeZoneHelper.CurrentVietnamTime);
+
+        await using var checkOutLock = _lockService != null
+            ? await _lockService.AcquireLockAsync(CacheKeys.CheckOutLock(employeeId, vnToday), TimeSpan.FromSeconds(15))
+            : null;
+
+        if (_lockService != null && checkOutLock == null)
+        {
+            throw new ConflictException("A check-out operation is already in progress for this employee. Please try again.");
+        }
+
         var todayRecord = await _unitOfWork.AttendanceRecords.GetTodayAttendanceByEmployeeIdAsync(employeeId, trackChanges: true);
         if (todayRecord == null)
         {
             _logger.LogWarning("CheckOut failed: No today's check-in record found for Employee Id {EmployeeId}.", employeeId);
             return null;
+        }
+
+        if (todayRecord.Status == AttendanceStatus.Absent)
+        {
+            throw new InvalidOperationException("Cannot check out an Absent attendance record.");
         }
 
         var outUtc = DateTime.UtcNow;
@@ -270,6 +286,7 @@ public class AttendanceService : IAttendanceService
         var (dayStartUtc, _) = TimeZoneHelper.GetDayRangeUtcInVietnam(targetDate.ToDateTime(TimeOnly.MinValue));
 
         var absenceRecords = new List<AttendanceRecord>();
+        var markedEmployees = new List<(int EmployeeId, int? DepartmentId)>();
         int exemptOnLeaveCount = 0;
         int alreadyRecordedCount = 0;
 
@@ -308,12 +325,32 @@ public class AttendanceService : IAttendanceService
                 Notes = "Auto-evaluated: Absent without approved leave or holiday exemption.",
                 CreatedAt = DateTime.UtcNow
             });
+            markedEmployees.Add((employee.Id, employee.DepartmentId));
         }
 
         if (absenceRecords.Count > 0)
         {
             await _unitOfWork.AttendanceRecords.AddRangeAsync(absenceRecords, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            if (_cacheService != null)
+            {
+                var keys = new HashSet<string>(StringComparer.Ordinal)
+                {
+                    CacheKeys.DashboardKpi("org", targetDate)
+                };
+
+                foreach (var (empId, deptId) in markedEmployees)
+                {
+                    keys.Add(CacheKeys.DashboardKpi($"emp:{empId}", targetDate));
+                    if (deptId.HasValue)
+                    {
+                        keys.Add(CacheKeys.DashboardKpi($"dept:{deptId.Value}", targetDate));
+                    }
+                }
+
+                await _cacheService.RemoveManyAsync(keys, cancellationToken);
+            }
         }
 
         _logger.LogInformation(
@@ -339,8 +376,17 @@ public class AttendanceService : IAttendanceService
             return false;
         }
 
+        var vnDate = DateOnly.FromDateTime(TimeZoneHelper.GetVietnamTime(record.ArrivalTime));
+        int? departmentId = record.Employee?.DepartmentId;
+        if (!departmentId.HasValue && _cacheService != null && _unitOfWork.Employees != null)
+        {
+            var emp = await _unitOfWork.Employees.GetByIdAsync(record.EmployeeId);
+            departmentId = emp?.DepartmentId;
+        }
+
         _unitOfWork.AttendanceRecords.Remove(record);
         await _unitOfWork.SaveChangesAsync();
+        await InvalidateDashboardKpiCacheAsync(record.EmployeeId, departmentId, vnDate);
         _logger.LogInformation("Deleted attendance record with Id: {Id}", id);
         return true;
     }

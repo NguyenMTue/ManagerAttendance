@@ -47,6 +47,17 @@ public class AttendanceRecurringJobs
                 continue;
             }
 
+            if (_unitOfWork.Notifications != null &&
+                await _unitOfWork.Notifications.ExistsAsync(
+                    record.Employee.UserId,
+                    "ForgotCheckOut",
+                    "AttendanceRecord",
+                    record.Id,
+                    cancellationToken))
+            {
+                continue;
+            }
+
             try
             {
                 var arrivalVn = TimeZoneHelper.GetVietnamTime(record.ArrivalTime);

@@ -149,7 +149,9 @@ try
         healthChecksBuilder.AddRedis(redisConnectionString, name: "redis", tags: ["ready"]);
         builder.Services.AddStackExchangeRedisCache(options =>
         {
-            options.Configuration = redisConnectionString;
+            var cacheConfig = ConfigurationOptions.Parse(redisConnectionString);
+            cacheConfig.AbortOnConnectFail = false;
+            options.ConfigurationOptions = cacheConfig;
             options.InstanceName = "ManagerAttendance:";
         });
         builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>

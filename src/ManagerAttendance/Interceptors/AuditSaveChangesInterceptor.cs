@@ -123,7 +123,7 @@ public class AuditSaveChangesInterceptor : SaveChangesInterceptor
                 UserId = userId,
                 UserEmail = userEmail,
                 Action = action,
-                EntityName = entry.Metadata.ClrType.Name,
+                EntityName = entry.Entity is Employee ? nameof(Employee) : entry.Metadata.ClrType.Name,
                 EntityId = ResolvePrimaryKeyString(entry),
                 OldValues = oldValues.Count > 0 ? JsonSerializer.Serialize(oldValues, JsonOptions) : null,
                 NewValues = newValues.Count > 0 ? JsonSerializer.Serialize(newValues, JsonOptions) : null,
@@ -239,7 +239,25 @@ public class AuditSaveChangesInterceptor : SaveChangesInterceptor
         var user = httpContext.User;
         var userId = user?.FindFirstValue(ClaimTypes.NameIdentifier);
         var userEmail = user?.FindFirstValue(ClaimTypes.Email);
-        var ipAddress = httpContext.Connection.RemoteIpAddress?.ToString();
+
+        string? ipAddress = null;
+        var forwardedFor = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(forwardedFor))
+        {
+            ipAddress = forwardedFor
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .FirstOrDefault();
+        }
+
+        if (string.IsNullOrWhiteSpace(ipAddress))
+        {
+            ipAddress = httpContext.Connection.RemoteIpAddress?.ToString();
+        }
+
+        if (!string.IsNullOrWhiteSpace(ipAddress) && ipAddress.Length > 64)
+        {
+            ipAddress = ipAddress[..64];
+        }
 
         return (userId, userEmail, ipAddress);
     }
@@ -322,7 +340,7 @@ public class AuditSaveChangesInterceptor : SaveChangesInterceptor
                 {
                     resolvedWorkflowAction = prop.CurrentValue switch
                     {
-                        RequestStatus.Approved => "Approve",
+                        RequestStatus.Approved or RequestStatus.PendingExecutive => "Approve",
                         RequestStatus.Rejected => "Reject",
                         RequestStatus.Cancelled => "Cancel",
                         _ => resolvedWorkflowAction

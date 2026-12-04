@@ -12,5 +12,12 @@ public interface INotificationRepository : IGenericRepository<Notification>
 
     Task<int> GetUnreadCountAsync(string userId, CancellationToken cancellationToken = default);
 
+    Task<bool> ExistsAsync(
+        string userId,
+        string type,
+        string? relatedEntity,
+        int? relatedEntityId,
+        CancellationToken cancellationToken = default);
+
     Task<int> MarkAllAsReadAsync(string userId, CancellationToken cancellationToken = default);
 }

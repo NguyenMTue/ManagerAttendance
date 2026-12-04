@@ -19,6 +19,9 @@ public static class CacheKeys
     public static string CheckInLock(int employeeId, DateOnly date) =>
         $"lock:attendance:checkin:{employeeId}:{date:yyyy-MM-dd}";
 
+    public static string CheckOutLock(int employeeId, DateOnly date) =>
+        $"lock:attendance:checkout:{employeeId}:{date:yyyy-MM-dd}";
+
     public static string LeaveApproveLock(int requestId) =>
         $"lock:leave:approve:{requestId}";
 
