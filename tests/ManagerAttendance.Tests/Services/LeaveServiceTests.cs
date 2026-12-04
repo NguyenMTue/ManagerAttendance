@@ -291,4 +291,121 @@ public class LeaveServiceTests
         balance2026.UsedDays.ShouldBe(12m);
         balance2027.UsedDays.ShouldBe(1m);
     }
+
+    [Test]
+    public async Task CreateRequestAsync_WhenOnlyWeekendsAndHolidays_ShouldThrowArgumentException()
+    {
+        // Sat Dec 5 & Sun Dec 6, plus Mon Dec 7 holiday => 0 working days
+        var start = new DateOnly(2026, 12, 5);
+        var end = new DateOnly(2026, 12, 7);
+
+        _employeeRepoMock.Setup(r => r.GetByIdAsync(1, default)).ReturnsAsync(new Developer { Id = 1, IsActive = true });
+        _leaveRepoMock.Setup(r => r.GetLeaveTypeByIdAsync(1, default))
+            .ReturnsAsync(new LeaveType { Id = 1, IsActive = true, RequiresBalance = true, DefaultDaysPerYear = 12 });
+        _holidayRepoMock.Setup(r => r.GetHolidayDatesInRangeAsync(start, end, default))
+            .ReturnsAsync([new DateOnly(2026, 12, 7)]);
+
+        await Should.ThrowAsync<ArgumentException>(async () =>
+            await _leaveService.CreateRequestAsync(1, new CreateLeaveRequestDto
+            {
+                LeaveTypeId = 1,
+                StartDate = start,
+                EndDate = end,
+                Reason = "Weekend only"
+            }));
+    }
+
+    [Test]
+    public async Task RejectRequestAsync_WhenPending_ShouldSetRejectedAndNotDeductBalance()
+    {
+        var request = new LeaveRequest
+        {
+            Id = 106,
+            EmployeeId = 5,
+            LeaveTypeId = 1,
+            TotalDays = 2m,
+            Status = RequestStatus.Pending
+        };
+
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(106, true, default)).ReturnsAsync(request);
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(106, false, default)).ReturnsAsync(request);
+
+        var result = await _leaveService.RejectRequestAsync(106, approverEmployeeId: 2, isDirectorOrAdmin: false, new ReviewRequestDto { Notes = "Peak sprint" });
+
+        result.Status.ShouldBe(RequestStatus.Rejected.ToString());
+        result.ApproverNotes.ShouldBe("Peak sprint");
+        result.ManagerApproverId.ShouldBe(2);
+        _leaveRepoMock.Verify(r => r.GetBalanceForUpdateAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), default), Times.Never);
+    }
+
+    [Test]
+    public async Task RejectRequestAsync_WhenPendingExecutiveByNonDirector_ShouldThrowForbiddenAccessException()
+    {
+        var request = new LeaveRequest
+        {
+            Id = 107,
+            EmployeeId = 5,
+            LeaveTypeId = 1,
+            TotalDays = 5m,
+            Status = RequestStatus.PendingExecutive
+        };
+
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(107, true, default)).ReturnsAsync(request);
+
+        await Should.ThrowAsync<ForbiddenAccessException>(async () =>
+            await _leaveService.RejectRequestAsync(107, approverEmployeeId: 2, isDirectorOrAdmin: false, new ReviewRequestDto { Notes = "Manager override" }));
+    }
+
+    [Test]
+    public async Task CancelRequestAsync_WhenPendingExecutiveByOwner_ShouldSetCancelled()
+    {
+        var request = new LeaveRequest
+        {
+            Id = 108,
+            EmployeeId = 5,
+            LeaveTypeId = 1,
+            TotalDays = 5m,
+            Status = RequestStatus.PendingExecutive
+        };
+
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(108, true, default)).ReturnsAsync(request);
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(108, false, default)).ReturnsAsync(request);
+
+        var result = await _leaveService.CancelRequestAsync(108, callerEmployeeId: 5, isPrivilegedAdmin: false);
+
+        result.Status.ShouldBe(RequestStatus.Cancelled.ToString());
+        _leaveRepoMock.Verify(r => r.UpdateRequest(request), Times.Once);
+        _unitOfWorkMock.Verify(u => u.SaveChangesAsync(default), Times.Once);
+    }
+
+    [Test]
+    public async Task CancelRequestAsync_WhenApproved_ShouldThrowInvalidOperationException()
+    {
+        var request = new LeaveRequest
+        {
+            Id = 109,
+            EmployeeId = 5,
+            LeaveTypeId = 1,
+            TotalDays = 2m,
+            Status = RequestStatus.Approved
+        };
+
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(109, true, default)).ReturnsAsync(request);
+
+        await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await _leaveService.CancelRequestAsync(109, callerEmployeeId: 5, isPrivilegedAdmin: false));
+    }
+
+    [Test]
+    public async Task ApproveRequestAsync_WhenLockAcquisitionFails_ShouldThrowConflictException()
+    {
+        var lockMock = new Mock<IDistributedLockService>();
+        lockMock.Setup(l => l.AcquireLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), default))
+            .ReturnsAsync((IAsyncDisposable?)null);
+
+        var svc = new LeaveService(_unitOfWorkMock.Object, _mapperMock.Object, lockMock.Object);
+
+        await Should.ThrowAsync<ConflictException>(async () =>
+            await svc.ApproveRequestAsync(110, approverEmployeeId: 2, isDirectorOrAdmin: false));
+    }
 }

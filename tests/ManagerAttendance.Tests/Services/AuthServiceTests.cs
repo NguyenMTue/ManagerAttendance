@@ -316,4 +316,108 @@ public class AuthServiceTests
             Times.Once);
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(default), Times.Once);
     }
+
+    [Test]
+    public async Task RefreshTokenAsync_WhenTokenNotFound_ShouldThrowUnauthorizedAccessException()
+    {
+        var rawToken = "missing-raw-token";
+        var tokenHash = AuthService.HashToken(rawToken);
+        _refreshTokenRepoMock.Setup(r => r.GetByTokenHashAsync(tokenHash, false, default))
+            .ReturnsAsync((RefreshToken?)null);
+
+        await Should.ThrowAsync<UnauthorizedAccessException>(async () =>
+            await _authService.RefreshTokenAsync(rawToken, "127.0.0.1"));
+    }
+
+    [Test]
+    public async Task RefreshTokenAsync_WhenTokenExpired_ShouldThrowUnauthorizedAccessException()
+    {
+        var rawToken = "expired-raw-token";
+        var tokenHash = AuthService.HashToken(rawToken);
+        var expiredToken = new RefreshToken
+        {
+            Id = 3,
+            Token = tokenHash,
+            UserId = "u-13",
+            ExpiresAt = DateTime.UtcNow.AddMinutes(-1)
+        };
+
+        _refreshTokenRepoMock.Setup(r => r.GetByTokenHashAsync(tokenHash, false, default))
+            .ReturnsAsync(expiredToken);
+
+        await Should.ThrowAsync<UnauthorizedAccessException>(async () =>
+            await _authService.RefreshTokenAsync(rawToken, "127.0.0.1"));
+    }
+
+    [Test]
+    public async Task LogoutAsync_WhenActiveToken_ShouldRevokeTokenAndSave()
+    {
+        var rawToken = "active-logout-token";
+        var tokenHash = AuthService.HashToken(rawToken);
+        var storedToken = new RefreshToken
+        {
+            Id = 4,
+            Token = tokenHash,
+            UserId = "u-14",
+            ExpiresAt = DateTime.UtcNow.AddDays(3)
+        };
+
+        _refreshTokenRepoMock.Setup(r => r.GetByTokenHashAsync(tokenHash, true, default))
+            .ReturnsAsync(storedToken);
+
+        await _authService.LogoutAsync("u-14", new LogoutRequestDto { RefreshToken = rawToken }, "127.0.0.1");
+
+        storedToken.RevokedAt.ShouldNotBeNull();
+        storedToken.RevokedByIp.ShouldBe("127.0.0.1");
+        storedToken.ReasonRevoked.ShouldBe("Logged out");
+        _refreshTokenRepoMock.Verify(r => r.Update(storedToken), Times.Once);
+        _unitOfWorkMock.Verify(u => u.SaveChangesAsync(default), Times.Once);
+    }
+
+    [Test]
+    public async Task LogoutAsync_WhenTokenNotFoundOrAlreadyRevoked_ShouldNotThrow()
+    {
+        var rawToken = "already-revoked-token";
+        var tokenHash = AuthService.HashToken(rawToken);
+        var revokedToken = new RefreshToken
+        {
+            Id = 5,
+            Token = tokenHash,
+            UserId = "u-15",
+            ExpiresAt = DateTime.UtcNow.AddDays(3),
+            RevokedAt = DateTime.UtcNow.AddMinutes(-10)
+        };
+
+        _refreshTokenRepoMock.Setup(r => r.GetByTokenHashAsync(tokenHash, true, default))
+            .ReturnsAsync(revokedToken);
+
+        await Should.NotThrowAsync(async () =>
+            await _authService.LogoutAsync("u-15", new LogoutRequestDto { RefreshToken = rawToken }, "127.0.0.1"));
+
+        await Should.NotThrowAsync(async () =>
+            await _authService.LogoutAsync("u-15", new LogoutRequestDto { RefreshToken = "nonexistent-token" }, "127.0.0.1"));
+
+        _refreshTokenRepoMock.Verify(r => r.Update(It.IsAny<RefreshToken>()), Times.Never);
+    }
+
+    [Test]
+    public async Task ChangePasswordAsync_WhenIdentityFails_ShouldThrowInvalidOperationExceptionAndNotRevokeTokens()
+    {
+        var user = new IdentityUser { Id = "u-16", Email = "failcp@attendance.com" };
+        _userManagerMock.Setup(u => u.FindByIdAsync("u-16")).ReturnsAsync(user);
+        _userManagerMock.Setup(u => u.ChangePasswordAsync(user, "WrongOld1", "NewPass2"))
+            .ReturnsAsync(IdentityResult.Failed(new IdentityError { Description = "Incorrect password." }));
+
+        await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await _authService.ChangePasswordAsync("u-16", new ChangePasswordDto
+            {
+                CurrentPassword = "WrongOld1",
+                NewPassword = "NewPass2",
+                ConfirmNewPassword = "NewPass2"
+            }, "127.0.0.1"));
+
+        _refreshTokenRepoMock.Verify(
+            r => r.RevokeAllUserTokensAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string>(), default),
+            Times.Never);
+    }
 }

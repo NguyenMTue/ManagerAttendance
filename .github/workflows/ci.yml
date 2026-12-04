@@ -1,0 +1,101 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore solution packages
+        run: dotnet restore ManagerAttendance.slnx
+
+      - name: Build solution (Release)
+        run: dotnet build ManagerAttendance.slnx --configuration Release --no-restore
+
+      - name: Run Unit Tests
+        run: dotnet test tests/ManagerAttendance.Tests/ManagerAttendance.Tests.csproj --configuration Release --no-build --verbosity normal
+
+      - name: Run PostgreSQL Integration Tests (Testcontainers)
+        run: dotnet test tests/ManagerAttendance.IntegrationTests/ManagerAttendance.IntegrationTests.csproj --configuration Release --no-build --verbosity normal
+
+  webui:
+    name: WebUI Lint, Typecheck & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/ManagerAttendance/WebUI
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: src/ManagerAttendance/WebUI/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Build Next.js production bundle
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:5000/api
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+
+  docker:
+    name: Verify Docker Image Builds
+    runs-on: ubuntu-latest
+    needs: [backend, webui]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Backend API Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: src/ManagerAttendance/Dockerfile
+          push: false
+          tags: manager-attendance-api:ci
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      - name: Build WebUI Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: src/ManagerAttendance/WebUI
+          file: src/ManagerAttendance/WebUI/Dockerfile
+          build-args: |
+            NEXT_PUBLIC_API_URL=http://localhost:5000/api
+          push: false
+          tags: manager-attendance-webui:ci
+          cache-from: type=gha,scope=webui
+          cache-to: type=gha,mode=max,scope=webui

@@ -28,7 +28,7 @@ export default function MyAttendancePage() {
     return () => clearInterval(timer);
   }, []);
 
-  const history = myHistoryQuery.data ?? [];
+  const history = useMemo(() => myHistoryQuery.data ?? [], [myHistoryQuery.data]);
   const vnTodayStr = getVnDateString(now);
 
   const todayRecord = useMemo(

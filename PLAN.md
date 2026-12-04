@@ -112,11 +112,11 @@ Bảng đối chiếu các thay đổi bắt buộc để chuyển đổi Databa
 - [x] Nâng cấp toàn bộ bảng dữ liệu (`employees`, `attendance-management`) hỗ trợ tìm kiếm, bộ lọc đa tiêu chí và phân trang server-side.
 
 ### Giai đoạn 6: Kiểm thử, CI/CD & Tài liệu
-- [ ] Mở rộng **Unit Tests** (`NUnit`, `Moq`, `Shouldly`) bao phủ toàn bộ logic mới: Auth/RefreshToken, tính công theo `WorkShift`, trừ quỹ phép có transaction, tính giờ OT, validation.
-- [ ] Bổ sung **Integration Tests** dùng `WebApplicationFactory` kết hợp **Testcontainers.PostgreSql** để kiểm thử thực tế với PostgreSQL (Migrations, UTC DateTime, TPH, RBAC, Transaction concurrency).
-- [ ] Thiết lập kiểm tra chất lượng Frontend (`npm run lint`, `tsc --noEmit`, `npm run build`).
-- [ ] Tạo pipeline CI/CD tại `.github/workflows/ci.yml`: tự động restore, build, chạy Unit/Integration Tests cho Backend, lint/build cho WebUI và verify build Docker images.
-- [ ] Cập nhật toàn diện `README.md` và Swagger docs: đồng bộ hướng dẫn chạy bằng Docker Compose & local dev, cập nhật chính xác tài khoản seed (`@attendance.com`), biến môi trường và sơ đồ kiến trúc mới.
+- [x] Mở rộng **Unit Tests** (`NUnit`, `Moq`, `Shouldly`) bao phủ toàn bộ logic mới: Auth/RefreshToken, tính công theo `WorkShift`, trừ quỹ phép có transaction, tính giờ OT, validation.
+- [x] Bổ sung **Integration Tests** dùng `WebApplicationFactory` kết hợp **Testcontainers.PostgreSql** để kiểm thử thực tế với PostgreSQL (Migrations, UTC DateTime, TPH, RBAC, Transaction concurrency).
+- [x] Thiết lập kiểm tra chất lượng Frontend (`npm run lint`, `tsc --noEmit`, `npm run build`).
+- [x] Tạo pipeline CI/CD tại `.github/workflows/ci.yml`: tự động restore, build, chạy Unit/Integration Tests cho Backend, lint/build cho WebUI và verify build Docker images.
+- [x] Cập nhật toàn diện `README.md` và Swagger docs: đồng bộ hướng dẫn chạy bằng Docker Compose & local dev, cập nhật chính xác tài khoản seed (`@attendance.com`), biến môi trường và sơ đồ kiến trúc mới.
 
 ---
 
@@ -193,6 +193,6 @@ Mỗi giai đoạn chỉ được xem là hoàn thành khi đạt đầy đủ c
 - [ ] Luồng Refresh Token, Check-in/Check-out theo ca làm việc, duyệt đơn Leave/OT có Transaction, Redis Cache, Hangfire job và SignalR notification hoạt động đúng theo kịch bản nghiệp vụ.
 
 ### 6.3. Kiểm tra Frontend, Tests & CI/CD (Giai đoạn 5–6)
-- [ ] `npm run lint` và `npm run build` tại `src/ManagerAttendance/WebUI` chạy thành công không lỗi TypeScript/Next.js.
-- [ ] `dotnet test` pass 100% cả Unit Tests và PostgreSQL Integration Tests.
+- [x] `npm run lint` và `npm run build` tại `src/ManagerAttendance/WebUI` chạy thành công không lỗi TypeScript/Next.js.
+- [ ] `dotnet test` pass 100% cả Unit Tests và PostgreSQL Integration Tests. *(Unit Tests pass 119/119; Integration Tests biên dịch sạch 0 warnings/0 errors và chờ Docker daemon / GitHub Actions runner để thực thi container PostgreSQL).*
 - [ ] Pipeline `.github/workflows/ci.yml` chạy xanh toàn bộ bước kiểm tra.

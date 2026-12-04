@@ -146,4 +146,104 @@ public class ValidatorTests
         });
         valid.IsValid.ShouldBeTrue();
     }
+
+    [Test]
+    public void CreateWorkShiftDtoValidator_ShouldRejectInvalidTimesAndGracePeriod()
+    {
+        var validator = new CreateWorkShiftDtoValidator();
+
+        var invalid = validator.Validate(new CreateWorkShiftDto
+        {
+            Code = "",
+            Name = "Invalid Shift",
+            StartTime = new TimeOnly(17, 0),
+            EndTime = new TimeOnly(8, 0),
+            BreakStart = new TimeOnly(12, 0),
+            BreakEnd = null,
+            GracePeriodMinutes = 150
+        });
+
+        invalid.IsValid.ShouldBeFalse();
+        invalid.Errors.ShouldContain(e => e.PropertyName == nameof(CreateWorkShiftDto.Code));
+        invalid.Errors.ShouldContain(e => e.PropertyName == nameof(CreateWorkShiftDto.EndTime));
+        invalid.Errors.ShouldContain(e => e.PropertyName == nameof(CreateWorkShiftDto.BreakEnd));
+        invalid.Errors.ShouldContain(e => e.PropertyName == nameof(CreateWorkShiftDto.GracePeriodMinutes));
+
+        var valid = validator.Validate(new CreateWorkShiftDto
+        {
+            Code = "SHIFT-STD",
+            Name = "Standard Shift",
+            StartTime = new TimeOnly(8, 30),
+            EndTime = new TimeOnly(17, 30),
+            BreakStart = new TimeOnly(12, 0),
+            BreakEnd = new TimeOnly(13, 0),
+            GracePeriodMinutes = 15
+        });
+
+        valid.IsValid.ShouldBeTrue();
+    }
+
+    [Test]
+    public void CreateLeaveAndOvertimeRequestValidators_ShouldValidateRangesAndReason()
+    {
+        var leaveValidator = new CreateLeaveRequestDtoValidator();
+        var invalidLeave = leaveValidator.Validate(new CreateLeaveRequestDto
+        {
+            LeaveTypeId = 0,
+            StartDate = new DateOnly(2026, 12, 10),
+            EndDate = new DateOnly(2026, 12, 8),
+            Reason = ""
+        });
+        invalidLeave.IsValid.ShouldBeFalse();
+        invalidLeave.Errors.Count.ShouldBe(3);
+
+        var otValidator = new CreateOvertimeRequestDtoValidator();
+        var invalidOt = otValidator.Validate(new CreateOvertimeRequestDto
+        {
+            WorkDate = new DateOnly(2026, 12, 10),
+            StartTime = new TimeOnly(20, 0),
+            EndTime = new TimeOnly(19, 0),
+            Reason = ""
+        });
+        invalidOt.IsValid.ShouldBeFalse();
+        invalidOt.Errors.Count.ShouldBe(2);
+
+        otValidator.Validate(new CreateOvertimeRequestDto
+        {
+            WorkDate = new DateOnly(2026, 12, 10),
+            StartTime = new TimeOnly(18, 0),
+            EndTime = new TimeOnly(20, 30),
+            Reason = "Release support"
+        }).IsValid.ShouldBeTrue();
+    }
+
+    [Test]
+    public void OrganizationHolidayAndEmployeeValidators_ShouldEnforceBusinessConstraints()
+    {
+        var deptValidator = new CreateDepartmentDtoValidator();
+        deptValidator.Validate(new CreateDepartmentDto { Code = "", Name = "IT", ManagerId = -1 }).IsValid.ShouldBeFalse();
+        deptValidator.Validate(new CreateDepartmentDto { Code = "IT", Name = "Engineering", ManagerId = 1 }).IsValid.ShouldBeTrue();
+
+        var posValidator = new CreatePositionDtoValidator();
+        posValidator.Validate(new CreatePositionDto { Code = "DEV", Name = "Developer", Level = 25 }).IsValid.ShouldBeFalse();
+        posValidator.Validate(new CreatePositionDto { Code = "DEV", Name = "Senior Developer", Level = 5 }).IsValid.ShouldBeTrue();
+
+        var holidayValidator = new CreateHolidayDtoValidator();
+        holidayValidator.Validate(new CreateHolidayDto { Name = "", Date = new DateOnly(2026, 1, 1) }).IsValid.ShouldBeFalse();
+        holidayValidator.Validate(new CreateHolidayDto { Name = "New Year", Date = new DateOnly(2026, 1, 1), IsRecurringAnnually = true }).IsValid.ShouldBeTrue();
+
+        var balanceValidator = new UpsertLeaveBalanceDtoValidator();
+        balanceValidator.Validate(new UpsertLeaveBalanceDto { EmployeeId = 1, LeaveTypeId = 1, Year = 1990, EntitledDays = -2 }).IsValid.ShouldBeFalse();
+        balanceValidator.Validate(new UpsertLeaveBalanceDto { EmployeeId = 1, LeaveTypeId = 1, Year = 2026, EntitledDays = 14 }).IsValid.ShouldBeTrue();
+
+        var devValidator = new CreateDeveloperDtoValidator();
+        devValidator.Validate(new CreateDeveloperDto
+        {
+            FirstName = "Tue",
+            LastName = "Nguyen",
+            Email = "tue@attendance.com",
+            TechnicalDirection = "Backend",
+            CodingSkillsFlag = "C#, PostgreSQL"
+        }).IsValid.ShouldBeTrue();
+    }
 }

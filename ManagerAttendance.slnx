@@ -12,5 +12,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ManagerAttendance.Tests/ManagerAttendance.Tests.csproj" />
+    <Project Path="tests/ManagerAttendance.IntegrationTests/ManagerAttendance.IntegrationTests.csproj" />
   </Folder>
 </Solution>
