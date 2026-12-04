@@ -1,27 +1,55 @@
 'use client';
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/axios';
-import { ApiResponse, PagedResult, AttendanceRecordDto, CheckInDto, CheckOutDto } from '@/types';
+import type {
+  AbsenceEvaluationResultDto,
+  ApiResponse,
+  AttendanceQueryParameters,
+  AttendanceRecordDto,
+  CheckInDto,
+  CheckOutDto,
+  PagedResult,
+} from '@/types';
 
-export function useAttendance() {
-  const queryClient = useQueryClient();
-
-  const myHistoryQuery = useQuery<AttendanceRecordDto[]>({
+export function useMyAttendanceHistory(enabled = true) {
+  return useQuery<AttendanceRecordDto[]>({
     queryKey: ['attendance', 'my-history'],
+    enabled,
     queryFn: async () => {
       const res = await apiClient.get<ApiResponse<AttendanceRecordDto[]>>('/attendance/my-history');
       return res.data.data;
     },
   });
+}
 
-  const allAttendanceQuery = useQuery<AttendanceRecordDto[]>({
-    queryKey: ['attendance', 'all'],
+export function usePagedAttendance(params: AttendanceQueryParameters, enabled = true) {
+  return useQuery<PagedResult<AttendanceRecordDto>>({
+    queryKey: ['attendance', 'paged', params],
+    enabled,
     queryFn: async () => {
-      const res = await apiClient.get<ApiResponse<PagedResult<AttendanceRecordDto>>>('/attendance?page=1&pageSize=100');
-      return res.data.data.items;
+      const cleanParams: Record<string, string | number> = {
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 20,
+      };
+      if (params.search) cleanParams.search = params.search;
+      if (params.employeeId) cleanParams.employeeId = params.employeeId;
+      if (params.status) cleanParams.status = params.status;
+      if (params.fromDate) cleanParams.fromDate = params.fromDate;
+      if (params.toDate) cleanParams.toDate = params.toDate;
+      if (params.sortBy) cleanParams.sortBy = params.sortBy;
+      if (params.sortOrder) cleanParams.sortOrder = params.sortOrder;
+
+      const res = await apiClient.get<ApiResponse<PagedResult<AttendanceRecordDto>>>('/attendance', {
+        params: cleanParams,
+      });
+      return res.data.data;
     },
   });
+}
+
+export function useAttendanceMutations() {
+  const queryClient = useQueryClient();
 
   const checkInMutation = useMutation({
     mutationFn: async (dto: CheckInDto) => {
@@ -30,6 +58,7 @@ export function useAttendance() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['reports', 'dashboard'] });
     },
   });
 
@@ -40,6 +69,7 @@ export function useAttendance() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['reports', 'dashboard'] });
     },
   });
 
@@ -49,14 +79,38 @@ export function useAttendance() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['reports', 'dashboard'] });
+    },
+  });
+
+  const evaluateAbsencesMutation = useMutation({
+    mutationFn: async (date?: string) => {
+      const res = await apiClient.post<ApiResponse<AbsenceEvaluationResultDto>>(
+        '/attendance/evaluate-absences',
+        null,
+        { params: date ? { date } : undefined }
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['reports'] });
     },
   });
 
   return {
-    myHistoryQuery,
-    allAttendanceQuery,
     checkInMutation,
     checkOutMutation,
     deleteAttendanceMutation,
+    evaluateAbsencesMutation,
+  };
+}
+
+export function useAttendance() {
+  const myHistoryQuery = useMyAttendanceHistory();
+  const mutations = useAttendanceMutations();
+  return {
+    myHistoryQuery,
+    ...mutations,
   };
 }
