@@ -43,7 +43,7 @@ export default function ReportsPage() {
   const timesheetQuery = useMonthlyTimesheet(year, month, parsedDeptId, undefined, true);
   const { exportingFormat, exportTimesheet } = useReportExport();
 
-  const rows = timesheetQuery.data?.rows ?? [];
+  const rows = useMemo(() => timesheetQuery.data?.rows ?? [], [timesheetQuery.data?.rows]);
 
   const totals = useMemo(() => {
     return rows.reduce(

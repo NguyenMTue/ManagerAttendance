@@ -1,165 +1,217 @@
-# ManagerAttendance - Hệ Thống Quản Lý Nhân Sự & Điểm Danh Nhân Viên
+# ManagerAttendance — Hệ Thống Quản Lý Nhân Sự & Chấm Công Doanh Nghiệp (HRMS)
 
-    [![Framework](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
-    [![C#](https://img.shields.io/badge/C%23-13.0-239120?logo=csharp)](https://docs.microsoft.com/en-us/dotnet/csharp/)
-    [![Database](https://img.shields.io/badge/SQL_Server-EF_Core_10.0-CC292B?logo=microsoftsqlserver)](https://docs.
-  microsoft.com/en-us/ef/core/)
-    [![Tests](https://img.shields.io/badge/Unit_Tests-15_Passed-brightgreen?logo=nunit)](https://nunit.org/)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
+[![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Redis 7](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)](https://redis.io/)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16.3.5-000000?logo=nextdotjs)](https://nextjs.org/)
+[![NUnit](https://img.shields.io/badge/Unit_Tests-119_Passed-22C55E?logo=nunit)](https://nunit.org/)
 
-    **ManagerAttendance** là một hệ thống backend Web API RESTful kết hợp ứng dụng Console Client tương tác trực quan được
-  xây dựng trên nền tảng **.NET 10 (C#)**. Dự án áp dụng kiến trúc **Repository & Unit of Work Pattern**, **Entity Framework
-  Core (Kế thừa TPH - Table Per Hierarchy)**, **ASP.NET Core Identity**, **JWT Bearer Authentication** và hỗ trợ **Nhập nhân
-  viên hàng loạt từ Excel với chế độ tự động chạy thử (Auto Dry-Run)**.
+**ManagerAttendance** là hệ thống Quản lý Nhân sự, Chấm công, Ca làm việc, Nghỉ phép/Tăng ca và Báo cáo doanh nghiệp (**HRMS**). Hệ thống sử dụng kiến trúc Full-Stack hiện đại gồm **ASP.NET Core 10 Web API**, **PostgreSQL 16**, **Redis 7**, **Hangfire**, **SignalR** và **Next.js 16 WebUI**, đóng gói đồng bộ qua Docker Compose.
 
-    ---
+---
 
-    ## 🌟 Tính Năng Nổi Bật
+## Kiến Trúc Hệ Thống
 
-    ### 1. 🔑 Xác Thực & Phân Quyền (Authentication & Authorization)
-    - **Đăng nhập bằng JWT Token**: Phân quyền chi tiết theo vai trò (`Admin`, `Manager`, `Employee`).
-    - **Khóa tài khoản bị sa thải/vô hiệu hóa**: Tài khoản có `IsActive = false` (sa thải / thôi việc) bị ngăn chặn tuyệt
-  đối khi đăng nhập.
-    - **Menu tự động theo Role**: Ứng dụng Console Client tự động ẩn/hiện các chức năng phù hợp với quyền hạn của tài khoản
-  đang đăng nhập.
+```mermaid
+flowchart LR
+    User["Người dùng / Trình duyệt"] --> WebUI["Next.js 16 WebUI (:3000)"]
+    WebUI -->|REST API + JWT Bearer| API["ASP.NET Core 10 API (:5000)"]
+    WebUI <-->|WebSocket + access_token| SignalR["SignalR NotificationHub (/hubs/notifications)"]
+    API <-->|EF Core 10 / Npgsql (UTC, TPH, jsonb)| Postgres[("PostgreSQL 16 (:5432)")]
+    API <-->|Cache-Aside + Distributed Lock| Redis[("Redis 7 (:6379)")]
+    API --> Hangfire["Hangfire Worker & Dashboard (/hangfire)"]
+    Hangfire --> Postgres
+    API -->|AuditSaveChangesInterceptor| Postgres
+```
 
-    ### 2. 👥 Quản Lý Nhân Sự (Employee Management)
-    - **Mô hình Kế thừa TPH (Table Per Hierarchy)** trong EF Core cho 3 nhóm nhân viên:
-      - **Developer**: Quản lý `TechnicalDirection` (Backend/Frontend/Fullstack), `CodingSkillsFlag`.
-      - **QA**: Quản lý `TestingMethodology` (Automation/Manual), `AutomationSkills`.
-      - **Manager**: Quản lý `ManagerType` (Technical/Project/Operations/General), `ManagedDepartment`.
-    - **Thăng chức & Đổi vị trí (`Promote`)**: Cập nhật cấp bậc (`BandType`: Junior, Mid, Senior, Lead, Principal) và Phòng
-  ban.
-    - **Điều chỉnh Trạng thái**: Sa thải, tạm khóa hoặc kích hoạt lại tài khoản.
+---
 
-    ### 3. 📁 Nhập Nhân Viên Hàng Loạt Từ Excel (.xlsx) với Dry-Run Auto-Validation
-    - **Tự động Chạy thử (Dry-Run Auto-Validation)**: Khi tải file `.xlsx` lên, hệ thống tự động kiểm tra tính hợp lệ của
-  từng dòng dữ liệu (Email trùng lặp, sai định dạng, sai Enum,...) **mà KHÔNG lưu vào Database**.
-    - **Hiển thị Bảng trực quan (Console Table Format)**: Xuất kết quả các dòng hợp lệ và các dòng bị lỗi dưới dạng Bảng
-  Console chia cột căn chỉnh rõ ràng.
-    - **Xác nhận người dùng trước khi lưu**: Cho phép người dùng quyết định có tiến hành lưu các dòng hợp lệ vào Database
-  hay Hủy thao tác.
-    - **Xử lý Bất đồng bộ (Async Streaming)**: Sử dụng `ExcelDataReader` xử lý mượt mà cho các file Excel dữ liệu lớn mà
-  không gây quá tải bộ nhớ.
-    - **Hỗ trợ đa ngôn ngữ Header**: Đọc tốt cả Header Tiếng Việt (`Danh_sach_nhan_vien_VI.xlsx`) lẫn Tiếng Anh
-  (`EmployeeList_EN.xlsx`).
+## Tính Năng Chính
 
-    ### 4. ⏱️ Quản Lý Điểm Danh (Attendance Management)
-    - **Chấm công tự động cho bản thân**: Check-in và Check-out trực tiếp cho tài khoản đang đăng nhập mà không cần nhập ID
-  thủ công.
-    - **Tự động tính trạng thái điểm danh**: Phân loại `Present` (Đúng giờ), `Late` (Đi muộn), `Leave` (Vắng mặt).
-    - **Xem lịch sử điểm danh cá nhân**: Xem lại toàn bộ ca làm việc của bản thân (`my-history`).
-    - **Quản lý lịch sử toàn hệ thống**: Role `Manager` & `Admin` có quyền tra cứu lịch sử điểm danh của tất cả nhân viên.
+### 1. Xác Thực, Bảo Mật & Phân Quyền (RBAC 5 Vai Trò)
+- **JWT Bearer + Single-Use Refresh Token Rotation**: Tự động xoay vòng token (`POST /api/auth/refresh-token`), phát hiện tái sử dụng token đã thu hồi và vô hiệu hóa toàn bộ phiên đăng nhập.
+- **Bảo vệ chống Leo thang đặc quyền & IDOR**: `POST /api/auth/register` luôn ép cứng vai trò `Employee`; chỉ `Admin`/`HR` có thể tạo tài khoản nội bộ (`POST /api/auth/admin/create-user`); các endpoint hồ sơ, chấm công và bảng công kiểm soát chặt quyền sở hữu.
+- **Account Lockout & Rate Limiting**: Khóa tài khoản tạm thời sau 5 lần đăng nhập sai (`15` phút) và giới hạn tần suất request (`auth-strict`, `api-general`).
+- **5 Vai Trò Hệ Thống**: `Admin`, `Director`, `HR`, `Manager`, `Employee`.
 
-    ---
+### 2. Tổ Chức & Nhân Sự (TPH + Import Excel)
+- **Master Data**: Quản lý Phòng ban (`Departments`), Chức vụ (`Positions`) phân cấp `Level 1..20`, và sơ đồ người quản lý trực tiếp (`DirectManagerId`).
+- **Kế thừa TPH (Table-Per-Hierarchy)** trong PostgreSQL cho `Developer`, `QA`, `Manager` với đầy đủ mã nhân viên, trạng thái lao động (`Active`, `Probation`, `Terminated`), nâng bậc (`Promote`) và vô hiệu hóa tài khoản.
+- **Import Excel hàng loạt có Dry-Run**: Hỗ trợ cả cột Tiếng Việt & Tiếng Anh (`FileExcel/`), tự động kiểm tra hợp lệ trước khi lưu trong **Database Transaction**.
 
-    ## 🛠️ Công Nghệ Sử Dụng
+### 3. Ca Làm Việc & Chấm Công Thông Minh
+- **WorkShift & Schedule Engine**: Hỗ trợ nhiều ca làm việc (`STD-OFFICE`, `MORNING-EARLY`, v.v.), khung nghỉ trưa (`BreakStart`/`BreakEnd`), biên độ đi muộn (`GracePeriodMinutes`) và lịch trực riêng cho từng nhân viên.
+- **Chấm công chuẩn múi giờ Việt Nam (`UTC+7`)**: Lưu trữ `DateTime` chuẩn **UTC** trong PostgreSQL, tự động tính `LateMinutes`, `EarlyLeaveMinutes`, giờ công ròng (`WorkingHours`) trừ nghỉ trưa và `OvertimeHours` thực tế.
+- **Distributed Lock (Redis / SemaphoreSlim fallback)**: Chống double check-in / double check-out khi có nhiều request đồng thời.
 
-    - **Framework**: .NET 10.0 (C# 13)
-    - **Database**: SQL Server (Entity Framework Core 10.0)
-    - **Authentication**: ASP.NET Core Identity + JWT Bearer
-    - **Object Mapper**: AutoMapper 16.1.1
-    - **Excel Reader**: ExcelDataReader 3.7.0
-    - **API Documentation**: Swagger / Swashbuckle (Annotations Enabled)
-    - **Testing**: NUnit, Moq, Shouldly (15 Unit Tests Passed 100%)
+### 4. Quy Trình Nghỉ Phép, Tăng Ca & Ngày Lễ
+- **Nghỉ phép đa cấp (`LeaveRequests`)**:
+  - Đơn $\le 3$ ngày làm việc: `Manager` duyệt trực tiếp.
+  - Đơn $> 3$ ngày làm việc: `Manager` thông qua (`PendingExecutive`) $\rightarrow$ `Director`/`Admin` phê duyệt cuối cùng.
+  - Trừ quỹ phép (`LeaveBalances`) theo từng năm dương lịch trong **Transaction + `SELECT ... FOR UPDATE`** chống âm phép khi duyệt đồng thời, tự động loại trừ cuối tuần và ngày lễ (`Holidays`).
+- **Tăng ca (`OvertimeRequests`) & Ngày lễ (`Holidays`)**: Quản lý ngày lễ định kỳ hằng năm, tính giờ dự kiến/thực tế khi Check-out.
 
-    ---
+### 5. Realtime, Background Jobs, Audit Logs & Xuất Báo Cáo
+- **SignalR (`/hubs/notifications`)**: Đẩy thông báo realtime khi nhân viên Check-in hoặc khi đơn Leave/OT được duyệt/từ chối, đồng bộ UI NotificationDropdown và Toast toàn cục.
+- **Hangfire Background Jobs (`/hangfire` - Admin only)**:
+  - `23:59` hằng ngày (`Asia/Ho_Chi_Minh`): tự động đánh dấu `Absent` cho nhân viên không đi làm và không có đơn nghỉ phép/ngày lễ, đồng thời gửi cảnh báo quên Check-out (idempotent).
+  - `02:00` hằng ngày: dọn dẹp `RefreshTokens` hết hạn/đã thu hồi quá hạn.
+- **Audit Log `jsonb`**: Ghi nhận tự động mọi thao tác tạo/sửa/xóa/duyệt kèm giá trị trước/sau (`OldValues`, `NewValues`) và IP người gọi (`GET /api/audit-logs` - `Admin`/`Director`).
+- **Báo cáo & Xuất File (`ReportsController`)**: Dashboard KPI phân tách theo vai trò, Bảng công tháng và xuất trực tiếp **Excel (`.xlsx` - MiniExcel)**, **CSV** (chống Formula Injection) và **PDF (QuestPDF)** theo cơ chế streaming.
 
-    ## 📁 Cấu Trúc Thư Mục Dự Án
+---
 
-    ```text
-    ManagerAttendance/
-    ├── FileExcel/                            # Các file Excel mẫu dùng để nhập dữ liệu
-    │   ├── Danh_sach_nhan_vien_VI.xlsx       # File mẫu tiếng Việt chuẩn 100%
-    │   └── EmployeeList_EN.xlsx              # File mẫu tiếng Anh
-    ├── src/
-    │   └── ManagerAttendance/                # Source code chính của hệ thống
-    │       ├── Common/                       # Filter & API Response chuẩn
-    │       ├── Configuration/                # DbContext config, Mapping profile, JWT settings
-    │       ├── ConsoleClient/                # Ứng dụng Console Client tương tác với Web API
-    │       │   └── Program.cs
-    │       ├── Controllers/                  # RESTful API Controllers (Auth, Employee, Attendance)
-    │       ├── DTOs/                         # Data Transfer Objects
-    │       ├── Enums/                        # Gender, Department, Band, ManagerType, AttendanceStatus
-    │       ├── Middlewares/                  # Exception Middleware & Logging Middleware
-    │       ├── Models/                       # Entity Models (Employee, Developer, QA, Manager, AttendanceRecord)
-    │       ├── Repositories/                 # Generic Repository & Unit of Work Pattern
-    │       ├── Services/                     # Business Logic Services
-    │       ├── DatabaseSeeder.cs             # Khởi tạo dữ liệu mẫu mặc định
-    │       └── Program.cs                    # Entry point của Web API Server
-    └── tests/
-        └── ManagerAttendance.Tests/          # Unit Tests cho Repository & Service layers
-  ──────
-  ## 🚀 Hướng Dẫn Cài Đặt & Chạy Dự Án
+## Công Nghệ Sử Dụng
 
-  ### 1. Yêu Cầu Tiền Đề
+| Thành phần | Công nghệ / Thư viện |
+| :--- | :--- |
+| **Backend API** | .NET 10.0, ASP.NET Core Web API, AutoMapper 16.1, FluentValidation 12.1, Serilog 9.0 |
+| **Database & ORM** | PostgreSQL 16 (`Npgsql.EntityFrameworkCore.PostgreSQL` 10.0), EF Core Migrations |
+| **Cache & Locking** | Redis 7 (`StackExchange.Redis` 2.11, `Microsoft.Extensions.Caching.StackExchangeRedis`) |
+| **Jobs & Realtime** | Hangfire (`Hangfire.PostgreSql` 1.21), ASP.NET Core SignalR |
+| **Import / Export** | `ExcelDataReader`, `MiniExcel`, `QuestPDF` |
+| **Frontend WebUI** | Next.js 16.3.5 (App Router + Turbopack + Standalone), React 19.3, TypeScript 6, Tailwind CSS v4, TanStack Query, React Hook Form, Zod, Recharts, `@microsoft/signalr` |
+| **Testing** | NUnit 4, Moq, Shouldly, `Microsoft.AspNetCore.Mvc.Testing`, `Testcontainers.PostgreSql` 4.3, ESLint 9 (`eslint-config-next`) |
+| **Container & CI** | Docker, Docker Compose, GitHub Actions (`.github/workflows/ci.yml`) |
 
-  • Cài đặt .NET 10 SDK https://dotnet.microsoft.com/download
-  • Cài đặt SQL Server (LocalDB hoặc SQL Server Management Studio)
+---
 
-  ### 2. Cấu Hình Chuỗi Kết Nối Database
+## Hướng Dẫn Cài Đặt & Chạy Dự Án
 
-  Mở file src/ManagerAttendance/appsettings.json và cập nhật chuỗi kết nối DefaultConnection:
+### Cách 1: Chạy Toàn Bộ Hệ Thống Bằng Docker Compose (Khuyên dùng)
 
-    "ConnectionStrings": {
-      "DefaultConnection": "Server=YOUR_SERVER_NAME;Database=ManagementAttendanceSystem;Trusted_Connection=True;
-  TrustServerCertificate=True;MultipleActiveResultSets=true"
-    }
+1. Tạo file `.env` từ mẫu:
+   ```bash
+   cp .env.example .env
+   ```
+   *(Nên thay đổi `JWT_SECRET` và `POSTGRES_PASSWORD` trước khi triển khai production).*
 
-  ### 3. Khởi Chạy Web API Server
+2. Khởi chạy đồng bộ PostgreSQL, Redis, Backend API và Next.js WebUI:
+   ```bash
+   docker compose up -d --build
+   ```
 
-  Chạy câu lệnh sau tại thư mục gốc:
+3. Kiểm tra trạng thái container:
+   ```bash
+   docker compose ps
+   ```
 
-    dotnet run --project src/ManagerAttendance/ManagerAttendance.csproj
+**Các địa chỉ truy cập sau khi khởi động:**
 
-  • Khi server khởi chạy thành công, Web API chạy tại: http://localhost:5000
-  • Giao diện tài liệu Swagger UI hiển thị tại: http://localhost:5000/index.html
+| Dịch vụ | URL | Mô tả |
+| :--- | :--- | :--- |
+| **Frontend WebUI** | http://localhost:3000 | Giao diện quản trị & chấm công Next.js |
+| **Backend Swagger UI** | http://localhost:5000 | Tài liệu API tương tác (OpenAPI v1 + JWT Authorize) |
+| **Health Liveness** | http://localhost:5000/health | Kiểm tra tiến trình API |
+| **Health Readiness** | http://localhost:5000/health/ready | Kiểm tra kết nối thực tế PostgreSQL & Redis |
+| **Hangfire Dashboard** | http://localhost:5000/hangfire | Theo dõi Background Jobs (Chỉ `Admin`) |
+| **SignalR Hub** | `ws://localhost:5000/hubs/notifications` | WebSocket thông báo realtime |
 
-  ### 4. Khởi Chạy Console Client App
+---
 
-  Mở một cửa sổ Terminal mới và chạy:
+### Cách 2: Chạy Local Development (Hạ Tầng Docker + Code Host)
 
-    dotnet run --project src/ManagerAttendance/ConsoleClient/ConsoleClient.csproj
+**Yêu cầu:** .NET 10 SDK (`10.0.201+`), Node.js `22+`, Docker Desktop.
 
-  • Nhập Base API URL (mặc định bấm Enter để chọn http://localhost:5000).
-  ──────
-  ## 🔑 Tài Khoản Đăng Nhập Mẫu (Seeded Users)
+1. Khởi chạy `PostgreSQL` và `Redis` cho môi trường dev:
+   ```bash
+   docker compose -f docker-compose.dev.yml up -d
+   ```
 
-  Hệ thống tự động khởi tạo các tài khoản mặc định khi khởi chạy lần đầu:
+2. Chạy Backend API (tự động migrate PostgreSQL & seed dữ liệu ở lần chạy đầu):
+   ```bash
+   dotnet run --project src/ManagerAttendance/ManagerAttendance.csproj
+   ```
 
-   Vai trò (Role)  │ Email              │ Mật khẩu       │ Quyền hạn
-  ─────────────────┼────────────────────┼────────────────┼──────────────────────────────────────────────────────────────────
-   Admin           │ admin@system.com   │ Admin123!      │ Toàn quyền quản trị hệ thống
-   Manager         │ manager@system.com │ Manager123!    │ Tạo/Sửa NV, Thăng chức, Sa thải, Nhập Excel, Xem lịch sử toàn bộ
-   Developer       │ dev@system.com     │ Dev123!        │ Chấm công cá nhân, Xem lịch sử cá nhân
-   QA              │ qa@system.com      │ Qa123!         │ Chấm công cá nhân, Xem lịch sử cá nhân
-  ──────
-  ## 📊 Cấu Trúc File Excel Chuẩn Để Import
+3. Mở Terminal thứ hai để chạy Frontend WebUI:
+   ```bash
+   cd src/ManagerAttendance/WebUI
+   npm install
+   npm run dev
+   ```
 
-  File Excel (.xlsx) tải lên hệ thống chứa các cột theo cấu trúc chuẩn sau:
+4. *(Tùy chọn)* Chạy Console Client:
+   ```bash
+   dotnet run --project src/ManagerAttendance/ConsoleClient/ConsoleClient.csproj
+   ```
 
-   Header Tiếng Việt                   │ Header Tiếng Anh                    │ Ví dụ dữ liệu hợp lệ
-  ─────────────────────────────────────┼─────────────────────────────────────┼──────────────────────────────────────────────
-   Họ và Tên đệm                       │ FirstName                           │ Trần Thị
-   Tên                                 │ LastName                            │ Mai
-   Email                               │ Email                               │ mai.tran@example.com
-   Mật khẩu                            │ Password                            │ DevPass123!
-   Giới tính                           │ Gender                              │ Female, Male, Other
-   Phòng ban                           │ Department                          │ Development, QA, Management, HR, IT
-   Cấp bậc                             │ Band                                │ Junior, Mid, Senior, Lead, Principal
-   Loại nhân viên                      │ EmployeeType                        │ Developer, QA, Manager
-   Hướng chuyên môn                    │ TechnicalDirection                  │ Backend, Frontend, Fullstack (cho Developer)
-   Kỹ năng lập trình                   │ CodingSkillsFlag                    │ C#, ASP.NET Core (cho Developer)
-   Phương pháp kiểm thử                │ TestingMethodology                  │ Automation, Manual (cho QA)
-   Kỹ năng Tự động hóa                 │ AutomationSkills                    │ TRUE / FALSE (cho QA)
-   Loại quản lý                        │ ManagerType                         │ Technical, Project, Operations (cho Manager)
-   Phòng ban quản lý                   │ ManagedDepartment                   │ Software Engineering (cho Manager)
-  ──────
-  ## 🧪 Kiểm Thử Tự Động (Unit Tests)
+---
 
-  Để thực thi toàn bộ bộ kiểm thử đơn vị:
+## Biến Môi Trường (`.env.example`)
 
-    dotnet test tests/ManagerAttendance.Tests/ManagerAttendance.Tests.csproj
-  ──────
-  ## 📝 Giấy Phép & Tác Giả
+| Biến | Mặc định (`.env.example`) | Mô tả |
+| :--- | :--- | :--- |
+| `POSTGRES_USER` | `postgres` | Tên đăng nhập PostgreSQL |
+| `POSTGRES_PASSWORD` | `YourStrongPassword123!` | Mật khẩu PostgreSQL |
+| `POSTGRES_DB` | `ManagerAttendanceDb` | Tên database PostgreSQL |
+| `POSTGRES_PORT` | `5432` | Cổng ánh xạ PostgreSQL ra host |
+| `REDIS_PORT` | `6379` | Cổng ánh xạ Redis ra host |
+| `API_PORT` | `5000` | Cổng Backend Web API |
+| `ASPNETCORE_ENVIRONMENT` | `Development` | Môi trường chạy ASP.NET Core (`Development` / `Production`) |
+| `JWT_SECRET` | `SuperSecretKeyForManagerAttendanceApp123!` | Khóa ký JWT (tối thiểu 32 ký tự UTF-8) |
+| `JWT_ISSUER` | `ManagerAttendanceAPI` | JWT Issuer hợp lệ |
+| `JWT_AUDIENCE` | `ManagerAttendanceClients` | JWT Audience hợp lệ |
+| `JWT_EXPIRY_MINUTES` | `15` | Thời hạn Access Token (phút) |
+| `JWT_REFRESH_TOKEN_EXPIRY_DAYS` | `7` | Thời hạn Refresh Token (ngày) |
+| `CORS_ALLOWED_ORIGIN` | `http://localhost:3000` | Origin WebUI được phép gọi CORS & SignalR Credentials |
+| `WEBUI_PORT` | `3000` | Cổng Frontend Next.js |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:5000/api` | URL gốc của Backend API cho WebUI |
 
-  Dự án được phát triển phục vụ cho mục đích Học tập, Nghiên cứu & Quản lý nhân sự nội bộ.
+---
+
+## Tài Khoản Seed Mặc Định (`DatabaseSeeder.cs`)
+
+Khi khởi động lần đầu, hệ thống tự động tạo đầy đủ phòng ban, chức vụ, ca làm việc, ngày lễ, loại phép và 9 tài khoản mẫu với mật khẩu như sau:
+
+| Vai trò (`Role`) | Email | Mật khẩu | Hồ sơ / Phạm vi quyền hạn |
+| :--- | :--- | :--- | :--- |
+| **Admin** | `admin@attendance.com` | `Admin123!` | Toàn quyền hệ thống, Hangfire Dashboard, Audit Logs |
+| **Director** | `director@attendance.com` | `Director123!` | Phê duyệt đơn nghỉ phép $>3$ ngày, Báo cáo, Audit Logs |
+| **HR** | `hr@attendance.com` | `Hr123456!` | Quản trị nhân sự, phòng ban, chức vụ, ca trực, quỹ phép, xuất báo cáo |
+| **Manager** | `manager.it@attendance.com` | `Manager123!` | Quản lý chấm công, duyệt đơn nghỉ phép ($\le 3$ ngày) & OT |
+| **Employee** *(Dev)* | `dev.backend@attendance.com` | `Employee123!` | Check-in/Check-out, gửi đơn Leave/OT, xem lịch & bảng công cá nhân |
+| **Employee** *(Dev)* | `dev.frontend@attendance.com` | `Employee123!` | Check-in/Check-out, gửi đơn Leave/OT, xem lịch & bảng công cá nhân |
+| **Employee** *(Dev)* | `dev.fullstack@attendance.com` | `Employee123!` | Check-in/Check-out, gửi đơn Leave/OT, xem lịch & bảng công cá nhân |
+| **Employee** *(QA)* | `qa.automation@attendance.com` | `Employee123!` | Check-in/Check-out, gửi đơn Leave/OT, xem lịch & bảng công cá nhân |
+| **Employee** *(QA)* | `qa.manual@attendance.com` | `Employee123!` | Check-in/Check-out, gửi đơn Leave/OT, xem lịch & bảng công cá nhân |
+
+---
+
+## Tổng Quan Các Nhóm API Chính
+
+- `/api/auth` — `login`, `register`, `admin/create-user`, `refresh-token`, `logout`, `change-password`, `me`
+- `/api/employee` — CRUD nhân sự TPH (`developer`, `qa`, `manager`), phân trang, `promote`, `status`, `import-excel`
+- `/api/departments` & `/api/positions` — Danh mục Phòng ban & Chức vụ (Cache-Aside Redis)
+- `/api/workshifts` & `/api/holidays` — Ca làm việc, phân ca nhân viên & ngày nghỉ lễ
+- `/api/attendance` — `check-in`, `check-out`, `my-history`, `employee/{id}`, danh sách phân trang
+- `/api/leave` & `/api/overtime` — Quỹ phép, đăng ký & quy trình duyệt đa cấp (`approve`, `reject`, `cancel`)
+- `/api/reports` — `dashboard`, `monthly-timesheet`, `export` (`xlsx`, `csv`, `pdf`)
+- `/api/notifications` & `/api/audit-logs` — Thông báo cá nhân & nhật ký hệ thống `jsonb`
+
+---
+
+## Kiểm Thử & CI/CD
+
+### Backend Tests
+- **Unit Tests** (`119` test cases — NUnit, Moq, Shouldly):
+  ```bash
+  dotnet test tests/ManagerAttendance.Tests/ManagerAttendance.Tests.csproj
+  ```
+- **PostgreSQL Integration Tests** (`WebApplicationFactory<Program>` + `Testcontainers.PostgreSql` — yêu cầu Docker daemon đang chạy):
+  ```bash
+  dotnet test tests/ManagerAttendance.IntegrationTests/ManagerAttendance.IntegrationTests.csproj
+  ```
+
+### Frontend Quality Checks (`src/ManagerAttendance/WebUI`)
+```bash
+cd src/ManagerAttendance/WebUI
+npm run lint
+npm run typecheck
+npm run build
+```
+
+### CI/CD Pipeline (`.github/workflows/ci.yml`)
+Pipeline tự động chạy trên `push`/`pull_request` vào `main` với 3 job:
+1. **`backend`**: Restore, build Release, chạy Unit Tests và PostgreSQL Integration Tests qua Testcontainers.
+2. **`webui`**: `npm ci`, chạy ESLint (`npm run lint`), TypeScript (`npm run typecheck`) và build Next.js production bundle (`npm run build`).
+3. **`docker`**: Build kiểm chứng cả 2 Docker images (`src/ManagerAttendance/Dockerfile` và `src/ManagerAttendance/WebUI/Dockerfile`).

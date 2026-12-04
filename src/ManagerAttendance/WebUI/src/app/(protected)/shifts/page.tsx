@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { CalendarClock, Clock, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useAllEmployees } from '@/hooks/useEmployees';
@@ -63,7 +63,7 @@ export default function ShiftsPage() {
   const [isActive, setIsActive] = useState(true);
 
   // Schedule State
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | undefined>(user?.employeeId);
+  const [manualEmployeeId, setManualEmployeeId] = useState<number | undefined>(undefined);
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [deletingScheduleId, setDeletingScheduleId] = useState<number | null>(null);
 
@@ -79,17 +79,13 @@ export default function ShiftsPage() {
 
   const shiftsQuery = useWorkShifts(includeInactive, true);
   const employeesQuery = useAllEmployees(isManagement);
-  const schedulesQuery = useEmployeeSchedules(selectedEmployeeId, activeTab === 'schedules');
 
-  useEffect(() => {
-    if (!selectedEmployeeId) {
-      if (user?.employeeId) {
-        setSelectedEmployeeId(user.employeeId);
-      } else if (isManagement && employeesQuery.data && employeesQuery.data.length > 0) {
-        setSelectedEmployeeId(employeesQuery.data[0].id);
-      }
-    }
-  }, [user?.employeeId, isManagement, employeesQuery.data, selectedEmployeeId]);
+  const selectedEmployeeId =
+    manualEmployeeId ??
+    user?.employeeId ??
+    (isManagement ? employeesQuery.data?.[0]?.id : undefined);
+
+  const schedulesQuery = useEmployeeSchedules(selectedEmployeeId, activeTab === 'schedules');
 
   const {
     createShiftMutation,
@@ -201,7 +197,7 @@ export default function ShiftsPage() {
         notes: schedNotes.trim() || undefined,
       });
       toast.success('Gán lịch trực thành công');
-      setSelectedEmployeeId(Number(schedEmpId));
+      setManualEmployeeId(Number(schedEmpId));
       setScheduleModalOpen(false);
     } catch (err) {
       toast.error('Gán lịch trực thất bại', getErrorMessage(err));
@@ -381,7 +377,7 @@ export default function ShiftsPage() {
               <select
                 aria-label="Chọn nhân viên"
                 value={selectedEmployeeId ?? ''}
-                onChange={(e) => setSelectedEmployeeId(Number(e.target.value))}
+                onChange={(e) => setManualEmployeeId(Number(e.target.value))}
                 className="w-full sm:max-w-md px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"
               >
                 {(employeesQuery.data ?? []).map((emp) => (

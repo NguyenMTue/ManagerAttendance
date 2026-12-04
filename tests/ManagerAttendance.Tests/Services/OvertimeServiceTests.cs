@@ -133,4 +133,38 @@ public class OvertimeServiceTests
         result.Status.ShouldBe(RequestStatus.Approved.ToString());
         result.ApproverId.ShouldBeNull();
     }
+
+    [Test]
+    public async Task ApproveRequestAsync_WhenApproverIsRequester_ShouldThrowForbiddenAccessException()
+    {
+        var request = new OvertimeRequest { Id = 18, EmployeeId = 10, Status = RequestStatus.Pending };
+        _overtimeRepoMock.Setup(r => r.GetByIdWithDetailsAsync(18, true, default)).ReturnsAsync(request);
+
+        await Should.ThrowAsync<ForbiddenAccessException>(async () =>
+            await _overtimeService.ApproveRequestAsync(18, approverEmployeeId: 10, isDirectorOrAdmin: false));
+    }
+
+    [Test]
+    public async Task RejectRequestAsync_WhenPending_ShouldSetRejectedAndSaveNotes()
+    {
+        var request = new OvertimeRequest { Id = 19, EmployeeId = 10, Status = RequestStatus.Pending };
+        _overtimeRepoMock.Setup(r => r.GetByIdWithDetailsAsync(19, true, default)).ReturnsAsync(request);
+        _overtimeRepoMock.Setup(r => r.GetByIdWithDetailsAsync(19, false, default)).ReturnsAsync(request);
+
+        var result = await _overtimeService.RejectRequestAsync(19, approverEmployeeId: 2, isDirectorOrAdmin: false, new ReviewRequestDto { Notes = "Not scheduled" });
+
+        result.Status.ShouldBe(RequestStatus.Rejected.ToString());
+        request.ApproverNotes.ShouldBe("Not scheduled");
+        result.ApproverId.ShouldBe(2);
+    }
+
+    [Test]
+    public async Task CancelRequestAsync_WhenNonOwnerNonAdmin_ShouldThrowForbiddenAccessException()
+    {
+        var request = new OvertimeRequest { Id = 20, EmployeeId = 10, Status = RequestStatus.Pending };
+        _overtimeRepoMock.Setup(r => r.GetByIdWithDetailsAsync(20, true, default)).ReturnsAsync(request);
+
+        await Should.ThrowAsync<ForbiddenAccessException>(async () =>
+            await _overtimeService.CancelRequestAsync(20, callerEmployeeId: 99, isPrivilegedAdmin: false));
+    }
 }

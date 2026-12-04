@@ -282,4 +282,126 @@ public class WorkShiftAttendanceTests
         _scheduleRepoMock.Verify(r => r.GetEffectiveSchedulesForDateAsync(workDate, default), Times.Once);
         _scheduleRepoMock.Verify(r => r.GetEffectiveScheduleAsync(It.IsAny<int>(), It.IsAny<DateOnly>(), default), Times.Never);
     }
+
+    [Test]
+    public void EvaluateArrival_BeforeShiftStart_ShouldBePresentWithZeroLateMinutes()
+    {
+        var shift = new WorkShift
+        {
+            StartTime = new TimeOnly(8, 30),
+            EndTime = new TimeOnly(17, 30),
+            GracePeriodMinutes = 15
+        };
+
+        var (status, lateMinutes) = AttendanceService.EvaluateArrival(new TimeOnly(8, 12), shift);
+
+        status.ShouldBe(AttendanceStatus.Present);
+        lateMinutes.ShouldBe(0);
+    }
+
+    [Test]
+    public void EvaluateArrival_OneMinutePastGracePeriod_ShouldBeLateWithFullLateMinutes()
+    {
+        var shift = new WorkShift
+        {
+            StartTime = new TimeOnly(8, 30),
+            EndTime = new TimeOnly(17, 30),
+            GracePeriodMinutes = 15
+        };
+
+        var (status, lateMinutes) = AttendanceService.EvaluateArrival(new TimeOnly(8, 46), shift);
+
+        status.ShouldBe(AttendanceStatus.Late);
+        lateMinutes.ShouldBe(16);
+    }
+
+    [Test]
+    public void CalculateNetWorkingHours_WhenShiftHasNoBreak_ShouldReturnTotalDuration()
+    {
+        var shift = new WorkShift
+        {
+            StartTime = new TimeOnly(8, 30),
+            EndTime = new TimeOnly(17, 30),
+            BreakStart = null,
+            BreakEnd = null
+        };
+
+        var arrival = new DateTime(2026, 12, 3, 8, 30, 0);
+        var departure = new DateTime(2026, 12, 3, 12, 45, 0);
+
+        var hours = AttendanceService.CalculateNetWorkingHours(arrival, departure, shift);
+
+        hours.ShouldBe(4.25m);
+    }
+
+    [Test]
+    public void CalculateNetWorkingHours_WhenDepartedBeforeBreakStart_ShouldNotSubtractBreak()
+    {
+        var shift = new WorkShift
+        {
+            StartTime = new TimeOnly(8, 30),
+            EndTime = new TimeOnly(17, 30),
+            BreakStart = new TimeOnly(12, 0),
+            BreakEnd = new TimeOnly(13, 0)
+        };
+
+        var arrival = new DateTime(2026, 12, 3, 8, 30, 0);
+        var departure = new DateTime(2026, 12, 3, 11, 30, 0);
+
+        var hours = AttendanceService.CalculateNetWorkingHours(arrival, departure, shift);
+
+        hours.ShouldBe(3.00m);
+    }
+
+    [Test]
+    public void CalculateNetWorkingHours_WhenDepartedDuringBreak_ShouldSubtractOnlyOverlappingBreak()
+    {
+        var shift = new WorkShift
+        {
+            StartTime = new TimeOnly(8, 30),
+            EndTime = new TimeOnly(17, 30),
+            BreakStart = new TimeOnly(12, 0),
+            BreakEnd = new TimeOnly(13, 0)
+        };
+
+        var arrival = new DateTime(2026, 12, 3, 8, 30, 0);
+        var departure = new DateTime(2026, 12, 3, 12, 30, 0);
+
+        var hours = AttendanceService.CalculateNetWorkingHours(arrival, departure, shift);
+
+        // 4.0h elapsed minus 0.5h overlap with lunch break (12:00-12:30) = 3.5h
+        hours.ShouldBe(3.50m);
+    }
+
+    [Test]
+    public async Task CheckInAsync_WhenAlreadyCheckedInToday_ShouldThrowInvalidOperationException()
+    {
+        _employeeRepoMock.Setup(r => r.GetByIdAsync(12, default))
+            .ReturnsAsync(new Developer { Id = 12, IsActive = true });
+        _attendanceRepoMock.Setup(r => r.GetTodayAttendanceByEmployeeIdAsync(12, true, default))
+            .ReturnsAsync(new AttendanceRecord { Id = 301, EmployeeId = 12, ArrivalTime = DateTime.UtcNow });
+
+        await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await _attendanceService.CheckInAsync(new CheckInDto { EmployeeId = 12 }));
+    }
+
+    [Test]
+    public async Task CheckInAsync_WhenLockAcquisitionFails_ShouldThrowConflictException()
+    {
+        var lockMock = new Mock<IDistributedLockService>();
+        lockMock.Setup(l => l.AcquireLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), default))
+            .ReturnsAsync((IAsyncDisposable?)null);
+
+        _employeeRepoMock.Setup(r => r.GetByIdAsync(13, default))
+            .ReturnsAsync(new Developer { Id = 13, IsActive = true });
+
+        var svc = new AttendanceService(
+            _unitOfWorkMock.Object,
+            _mapperMock.Object,
+            new Mock<ILogger<AttendanceService>>().Object,
+            lockMock.Object);
+
+        await Should.ThrowAsync<ConflictException>(async () =>
+            await svc.CheckInAsync(new CheckInDto { EmployeeId = 13 }));
+    }
 }

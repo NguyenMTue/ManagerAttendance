@@ -14,7 +14,8 @@ public class CreateWorkShiftDtoValidator : AbstractValidator<CreateWorkShiftDto>
         RuleFor(x => x.BreakStart)
             .NotNull().When(x => x.BreakEnd.HasValue).WithMessage("BreakStart is required when BreakEnd is set.");
         RuleFor(x => x.BreakEnd)
-            .NotNull().When(x => x.BreakStart.HasValue).WithMessage("BreakEnd is required when BreakStart is set.")
+            .NotNull().When(x => x.BreakStart.HasValue).WithMessage("BreakEnd is required when BreakStart is set.");
+        RuleFor(x => x.BreakEnd)
             .GreaterThan(x => x.BreakStart).When(x => x.BreakStart.HasValue && x.BreakEnd.HasValue)
             .WithMessage("BreakEnd must be after BreakStart.");
     }
@@ -30,7 +31,8 @@ public class UpdateWorkShiftDtoValidator : AbstractValidator<UpdateWorkShiftDto>
         RuleFor(x => x.BreakStart)
             .NotNull().When(x => x.BreakEnd.HasValue).WithMessage("BreakStart is required when BreakEnd is set.");
         RuleFor(x => x.BreakEnd)
-            .NotNull().When(x => x.BreakStart.HasValue).WithMessage("BreakEnd is required when BreakStart is set.")
+            .NotNull().When(x => x.BreakStart.HasValue).WithMessage("BreakEnd is required when BreakStart is set.");
+        RuleFor(x => x.BreakEnd)
             .GreaterThan(x => x.BreakStart).When(x => x.BreakStart.HasValue && x.BreakEnd.HasValue)
             .WithMessage("BreakEnd must be after BreakStart.");
     }

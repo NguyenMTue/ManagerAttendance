@@ -18,13 +18,11 @@ export function useSignalR() {
 
   useEffect(() => {
     if (!isAuthenticated || typeof window === 'undefined') {
-      setStatus('disconnected');
       return;
     }
 
     const token = getAccessToken();
     if (!token) {
-      setStatus('disconnected');
       return;
     }
 
@@ -83,19 +81,21 @@ export function useSignalR() {
       if (!disposed) setStatus('disconnected');
     });
 
-    setStatus('connecting');
-    connection
-      .start()
-      .then(() => {
+    void (async () => {
+      await Promise.resolve();
+      if (disposed) return;
+      setStatus('connecting');
+      try {
+        await connection.start();
         if (!disposed) {
           setStatus('connected');
         }
-      })
-      .catch(() => {
+      } catch {
         if (!disposed) {
           setStatus('disconnected');
         }
-      });
+      }
+    })();
 
     return () => {
       disposed = true;
@@ -103,5 +103,5 @@ export function useSignalR() {
     };
   }, [isAuthenticated, user?.role, queryClient, toast]);
 
-  return { status };
+  return { status: isAuthenticated ? status : 'disconnected' };
 }

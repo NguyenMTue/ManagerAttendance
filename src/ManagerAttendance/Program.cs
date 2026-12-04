@@ -95,7 +95,19 @@ try
         {
             Title = "ManagerAttendance API",
             Version = "v1",
-            Description = "Employee Attendance Management System Backend API"
+            Description = """
+                Enterprise Employee Attendance & HR Management System Backend API (.NET 10, PostgreSQL 16, Redis 7, Hangfire, SignalR).
+
+                Key Modules & Endpoints:
+                - Auth (`/api/auth`): JWT Bearer authentication, single-use Refresh Token rotation with reuse detection, password management & RBAC user provisioning.
+                - Organization (`/api/departments`, `/api/positions`, `/api/workshifts`, `/api/holidays`): Department/Position management, WorkShift schedules & recurring public holidays.
+                - Employees (`/api/employee`): TPH hierarchy (`Developer`, `QA`, `Manager`), paginated filtering, profile updates & MiniExcel bulk import.
+                - Attendance (`/api/attendance`): WorkShift-aware Check-in/Check-out with Redis distributed locks, grace-period evaluation & OT calculation.
+                - Leave & Overtime (`/api/leave`, `/api/overtime`): Multi-level approval workflows (`Pending` -> `PendingExecutive` -> `Approved`) with transactional leave balance deduction.
+                - Reports (`/api/reports`): Role-aware Dashboard KPIs, Monthly Timesheets & MiniExcel/QuestPDF/CSV exports.
+                - Notifications & Audit (`/api/notifications`, `/hubs/notifications`, `/api/audit-logs`): Real-time SignalR alerts & EF Core `jsonb` audit trails.
+                - Operations: Health checks (`/health`, `/health/ready`) and Hangfire dashboard (`/hangfire`, Admin only).
+                """
         });
         c.EnableAnnotations();
         c.AddSecurityDefinition("Bearer", new OpenApiModels.OpenApiSecurityScheme
@@ -466,7 +478,7 @@ try
 
     app.Run();
 }
-catch (Exception ex)
+catch (Exception ex) when (ex is not HostAbortedException)
 {
     Log.Fatal(ex, "ManagerAttendance API terminated unexpectedly.");
     throw;
@@ -475,3 +487,5 @@ finally
 {
     Log.CloseAndFlush();
 }
+
+public partial class Program { }
