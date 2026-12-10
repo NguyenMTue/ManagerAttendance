@@ -42,6 +42,11 @@ public class AttendanceRecurringJobs
         int forgotCheckOutAlerts = 0;
         foreach (var record in uncheckedOutRecords)
         {
+            if (record.WorkShift?.IsOvernight == true)
+            {
+                continue;
+            }
+
             if (string.IsNullOrWhiteSpace(record.Employee?.UserId))
             {
                 continue;

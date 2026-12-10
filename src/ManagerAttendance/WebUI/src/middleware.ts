@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { AUTH_COOKIE_FLAG, AUTH_COOKIE_ROLE } from '@/lib/auth-storage';
+import {
+  ACCESS_TOKEN_COOKIE,
+  LEGACY_AUTH_FLAG_COOKIE,
+  LEGACY_AUTH_ROLE_COOKIE,
+  REFRESH_TOKEN_COOKIE,
+  verifyAccessTokenEdge,
+} from '@/lib/jwt-edge';
 
 const MANAGEMENT_ROUTES = ['/attendance-management', '/employees', '/reports'];
 const EXECUTIVE_ROUTES = ['/audit-logs'];
@@ -23,10 +29,21 @@ function matchesPrefix(pathname: string, prefixes: string[]): boolean {
   return prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
-export function middleware(request: NextRequest) {
+function clearAuthCookiesOnResponse(response: NextResponse): void {
+  response.cookies.set(ACCESS_TOKEN_COOKIE, '', { httpOnly: true, path: '/', maxAge: 0 });
+  response.cookies.set(REFRESH_TOKEN_COOKIE, '', { httpOnly: true, path: '/', maxAge: 0 });
+  response.cookies.set(LEGACY_AUTH_FLAG_COOKIE, '', { path: '/', maxAge: 0 });
+  response.cookies.set(LEGACY_AUTH_ROLE_COOKIE, '', { path: '/', maxAge: 0 });
+}
+
+export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  const isAuth = request.cookies.get(AUTH_COOKIE_FLAG)?.value === '1';
-  const role = decodeURIComponent(request.cookies.get(AUTH_COOKIE_ROLE)?.value || '');
+  const accessToken = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value;
+  const refreshToken = request.cookies.get(REFRESH_TOKEN_COOKIE)?.value;
+
+  const verified = await verifyAccessTokenEdge(accessToken);
+  const isAuth = verified.valid && (!verified.expired || Boolean(refreshToken));
+  const role = verified.role;
 
   if (pathname === '/login' || pathname.startsWith('/login/')) {
     if (isAuth) {
@@ -41,7 +58,11 @@ export function middleware(request: NextRequest) {
       if (pathname !== '/dashboard') {
         loginUrl.searchParams.set('redirect', `${pathname}${search}`);
       }
-      return NextResponse.redirect(loginUrl);
+      const redirectRes = NextResponse.redirect(loginUrl);
+      if (accessToken || refreshToken) {
+        clearAuthCookiesOnResponse(redirectRes);
+      }
+      return redirectRes;
     }
 
     if (matchesPrefix(pathname, EXECUTIVE_ROUTES)) {

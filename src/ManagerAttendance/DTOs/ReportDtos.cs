@@ -38,7 +38,7 @@ public class MonthlyTimesheetRowDto
     public int LateDays { get; set; }
     public int LeftEarlyDays { get; set; }
     public int AbsentDays { get; set; }
-    public int LeaveDays { get; set; }
+    public decimal LeaveDays { get; set; }
     public int TotalLateMinutes { get; set; }
     public int TotalEarlyLeaveMinutes { get; set; }
     public decimal TotalWorkingHours { get; set; }

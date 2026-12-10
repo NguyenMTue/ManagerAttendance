@@ -34,32 +34,36 @@ public class ReportService : IReportService
         int? departmentId,
         int? callerEmployeeId,
         bool isManagement,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? scopedManagerId = null,
+        int? scopedDepartmentId = null)
     {
         var targetDate = date ?? DateOnly.FromDateTime(TimeZoneHelper.CurrentVietnamTime);
         var scopeKey = !isManagement
             ? $"emp:{callerEmployeeId ?? 0}"
-            : departmentId.HasValue
-                ? $"dept:{departmentId.Value}"
-                : "org";
+            : scopedManagerId.HasValue
+                ? $"mgr:{scopedManagerId.Value}:dept:{scopedDepartmentId ?? 0}"
+                : departmentId.HasValue
+                    ? $"dept:{departmentId.Value}"
+                    : "org";
 
         if (_cacheService == null)
         {
-            return await BuildDashboardKpiAsync(targetDate, departmentId, callerEmployeeId, isManagement, cancellationToken);
+            return await BuildDashboardKpiAsync(targetDate, departmentId, callerEmployeeId, isManagement, cancellationToken, scopedManagerId, scopedDepartmentId);
         }
 
         if (!isManagement)
         {
             return await _cacheService.GetOrCreateAsync(
                 CacheKeys.DashboardKpi(scopeKey, targetDate),
-                ct => BuildDashboardKpiAsync(targetDate, departmentId, callerEmployeeId, false, ct),
+                ct => BuildDashboardKpiAsync(targetDate, departmentId, callerEmployeeId, false, ct, scopedManagerId, scopedDepartmentId),
                 TimeSpan.FromSeconds(60),
                 cancellationToken);
         }
 
         var sharedOrgKpi = await _cacheService.GetOrCreateAsync(
             CacheKeys.DashboardKpi(scopeKey, targetDate),
-            ct => BuildDashboardKpiAsync(targetDate, departmentId, callerEmployeeId: null, true, ct),
+            ct => BuildDashboardKpiAsync(targetDate, departmentId, callerEmployeeId: null, true, ct, scopedManagerId, scopedDepartmentId),
             TimeSpan.FromSeconds(60),
             cancellationToken);
 
@@ -95,7 +99,9 @@ public class ReportService : IReportService
         int month,
         int? departmentId = null,
         int? employeeId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? scopedManagerId = null,
+        int? scopedDepartmentId = null)
     {
         if (year < 2000 || year > 2100)
         {
@@ -116,6 +122,22 @@ public class ReportService : IReportService
             .Include(e => e.DepartmentEntity)
             .Include(e => e.Position)
             .Where(e => e.IsActive && e.EmploymentStatus != EmploymentStatus.Terminated);
+
+        if (scopedManagerId.HasValue)
+        {
+            var mgrId = scopedManagerId.Value;
+            if (scopedDepartmentId.HasValue)
+            {
+                var mgrDeptId = scopedDepartmentId.Value;
+                employeesQuery = employeesQuery.Where(e =>
+                    e.Id == mgrId || e.DirectManagerId == mgrId || e.DepartmentId == mgrDeptId);
+            }
+            else
+            {
+                employeesQuery = employeesQuery.Where(e =>
+                    e.Id == mgrId || e.DirectManagerId == mgrId);
+            }
+        }
 
         if (departmentId.HasValue)
         {
@@ -223,9 +245,11 @@ public class ReportService : IReportService
         int month,
         int? departmentId = null,
         int? employeeId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? scopedManagerId = null,
+        int? scopedDepartmentId = null)
     {
-        var report = await GetMonthlyTimesheetAsync(year, month, departmentId, employeeId, cancellationToken);
+        var report = await GetMonthlyTimesheetAsync(year, month, departmentId, employeeId, cancellationToken, scopedManagerId, scopedDepartmentId);
         var exportRows = report.Rows.Select(r => new TimesheetExportRow
         {
             EmployeeCode = r.EmployeeCode ?? $"EMP-{r.EmployeeId:D4}",
@@ -261,9 +285,11 @@ public class ReportService : IReportService
         int month,
         int? departmentId = null,
         int? employeeId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? scopedManagerId = null,
+        int? scopedDepartmentId = null)
     {
-        var report = await GetMonthlyTimesheetAsync(year, month, departmentId, employeeId, cancellationToken);
+        var report = await GetMonthlyTimesheetAsync(year, month, departmentId, employeeId, cancellationToken, scopedManagerId, scopedDepartmentId);
         var stream = new MemoryStream();
         var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
 
@@ -284,7 +310,7 @@ public class ReportService : IReportService
                     r.LateDays.ToString(CultureInfo.InvariantCulture),
                     r.LeftEarlyDays.ToString(CultureInfo.InvariantCulture),
                     r.AbsentDays.ToString(CultureInfo.InvariantCulture),
-                    r.LeaveDays.ToString(CultureInfo.InvariantCulture),
+                    r.LeaveDays.ToString("0.##", CultureInfo.InvariantCulture),
                     r.TotalLateMinutes.ToString(CultureInfo.InvariantCulture),
                     r.TotalEarlyLeaveMinutes.ToString(CultureInfo.InvariantCulture),
                     r.TotalWorkingHours.ToString("0.##", CultureInfo.InvariantCulture),
@@ -310,9 +336,11 @@ public class ReportService : IReportService
         int month,
         int? departmentId = null,
         int? employeeId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? scopedManagerId = null,
+        int? scopedDepartmentId = null)
     {
-        var report = await GetMonthlyTimesheetAsync(year, month, departmentId, employeeId, cancellationToken);
+        var report = await GetMonthlyTimesheetAsync(year, month, departmentId, employeeId, cancellationToken, scopedManagerId, scopedDepartmentId);
         var stream = new MemoryStream();
         var generatedVn = TimeZoneHelper.GetVietnamTime(report.GeneratedAtUtc);
 
@@ -404,7 +432,7 @@ public class ReportService : IReportService
                         table.Cell().Element(c => DataCell(c, row.LateDays.ToString(CultureInfo.InvariantCulture), true));
                         table.Cell().Element(c => DataCell(c, row.LeftEarlyDays.ToString(CultureInfo.InvariantCulture), true));
                         table.Cell().Element(c => DataCell(c, row.AbsentDays.ToString(CultureInfo.InvariantCulture), true));
-                        table.Cell().Element(c => DataCell(c, row.LeaveDays.ToString(CultureInfo.InvariantCulture), true));
+                        table.Cell().Element(c => DataCell(c, row.LeaveDays.ToString("0.##", CultureInfo.InvariantCulture), true));
                         table.Cell().Element(c => DataCell(c, row.TotalLateMinutes.ToString(CultureInfo.InvariantCulture), true));
                         table.Cell().Element(c => DataCell(c, row.TotalWorkingHours.ToString("0.##", CultureInfo.InvariantCulture), true));
                         table.Cell().Element(c => DataCell(c, row.TotalOvertimeHours.ToString("0.##", CultureInfo.InvariantCulture), true));
@@ -435,7 +463,9 @@ public class ReportService : IReportService
         int? departmentId,
         int? callerEmployeeId,
         bool isManagement,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? scopedManagerId = null,
+        int? scopedDepartmentId = null)
     {
         var (dayStartUtc, dayEndUtc) = TimeZoneHelper.GetDayRangeUtcInVietnam(targetDate.ToDateTime(TimeOnly.MinValue));
 
@@ -444,7 +474,7 @@ public class ReportService : IReportService
             Date = targetDate,
             Scope = !isManagement
                 ? "Personal"
-                : departmentId.HasValue
+                : (departmentId.HasValue || scopedManagerId.HasValue)
                     ? "Department"
                     : "Organization"
         };
@@ -453,6 +483,22 @@ public class ReportService : IReportService
         {
             var employeesQuery = _context.Employees.AsNoTracking()
                 .Where(e => e.IsActive && e.EmploymentStatus != EmploymentStatus.Terminated);
+
+            if (scopedManagerId.HasValue)
+            {
+                var mgrId = scopedManagerId.Value;
+                if (scopedDepartmentId.HasValue)
+                {
+                    var mgrDeptId = scopedDepartmentId.Value;
+                    employeesQuery = employeesQuery.Where(e =>
+                        e.Id == mgrId || e.DirectManagerId == mgrId || e.DepartmentId == mgrDeptId);
+                }
+                else
+                {
+                    employeesQuery = employeesQuery.Where(e =>
+                        e.Id == mgrId || e.DirectManagerId == mgrId);
+                }
+            }
 
             if (departmentId.HasValue)
             {
@@ -566,7 +612,7 @@ public class ReportService : IReportService
             .Where(lb => lb.EmployeeId == employeeId && lb.Year == targetDate.Year)
             .ToListAsync(cancellationToken);
 
-        kpi.MyRemainingLeaveDays = balances.Sum(b => Math.Max(0m, b.EntitledDays - b.UsedDays));
+        kpi.MyRemainingLeaveDays = balances.Sum(b => Math.Max(0m, b.EntitledDays + b.CarriedOverDays - b.UsedDays));
 
         if (!populateTopLevelSummary)
         {
@@ -593,7 +639,7 @@ public class ReportService : IReportService
                 cancellationToken);
     }
 
-    private static int CountLeaveWorkingDaysInPeriod(
+    private static decimal CountLeaveWorkingDaysInPeriod(
         List<LeaveRequest> leaves,
         DateOnly periodStart,
         DateOnly periodEnd,
@@ -601,12 +647,14 @@ public class ReportService : IReportService
     {
         if (leaves.Count == 0)
         {
-            return 0;
+            return 0m;
         }
 
-        var uniqueDates = new HashSet<DateOnly>();
+        var dayTotals = new Dictionary<DateOnly, decimal>();
         foreach (var leave in leaves)
         {
+            var isHalfDay = leave.Session != LeaveSession.FullDay && leave.StartDate == leave.EndDate;
+            var increment = isHalfDay ? 0.5m : 1m;
             var from = leave.StartDate > periodStart ? leave.StartDate : periodStart;
             var to = leave.EndDate < periodEnd ? leave.EndDate : periodEnd;
             for (var d = from; d <= to; d = d.AddDays(1))
@@ -615,12 +663,12 @@ public class ReportService : IReportService
                     d.DayOfWeek != DayOfWeek.Sunday &&
                     !holidayDates.Contains(d))
                 {
-                    uniqueDates.Add(d);
+                    dayTotals[d] = Math.Min(1m, dayTotals.GetValueOrDefault(d) + increment);
                 }
             }
         }
 
-        return uniqueDates.Count;
+        return dayTotals.Values.Sum();
     }
 
     private static string EscapeCsv(string? value)
@@ -655,7 +703,7 @@ public class ReportService : IReportService
         public int LateDays { get; set; }
         public int LeftEarlyDays { get; set; }
         public int AbsentDays { get; set; }
-        public int LeaveDays { get; set; }
+        public decimal LeaveDays { get; set; }
         public int TotalLateMinutes { get; set; }
         public int TotalEarlyLeaveMinutes { get; set; }
         public decimal TotalWorkingHours { get; set; }

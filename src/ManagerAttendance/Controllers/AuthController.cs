@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using ManagerAttendance.Common;
+using ManagerAttendance.Configuration;
 using ManagerAttendance.DTOs;
 using ManagerAttendance.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -138,5 +139,44 @@ public class AuthController : ControllerBase
         }
 
         return Ok(ApiResponse<CurrentUserDto>.Ok(currentUser, "Current user retrieved successfully."));
+    }
+
+    [HttpPost("hangfire-session")]
+    [Authorize(Policy = AuthorizationPolicies.RequireAdmin)]
+    [SwaggerOperation(Summary = "Create Hangfire Dashboard Session", Description = "Issues a short-lived Admin-only HttpOnly session cookie scoped to /hangfire for browser access.")]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public IActionResult CreateHangfireSession()
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var email = User.FindFirstValue(ClaimTypes.Email) ?? string.Empty;
+        if (string.IsNullOrEmpty(userId))
+        {
+            return Unauthorized(ApiResponse<object>.Fail("User is not authenticated."));
+        }
+
+        var (sessionToken, expiresAt) = _authService.GenerateHangfireSessionToken(userId, email);
+
+        Response.Cookies.Append(
+            HangfireAdminAuthorizationFilter.HangfireSessionCookieName,
+            sessionToken,
+            new CookieOptions
+            {
+                HttpOnly = true,
+                SameSite = SameSiteMode.Lax,
+                Secure = Request.IsHttps,
+                Path = "/hangfire",
+                Expires = new DateTimeOffset(expiresAt)
+            });
+
+        return Ok(ApiResponse<object>.Ok(
+            new
+            {
+                url = "/hangfire",
+                expiresAt,
+                sessionToken
+            },
+            "Hangfire dashboard session created."));
     }
 }

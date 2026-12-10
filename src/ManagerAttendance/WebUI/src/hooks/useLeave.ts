@@ -9,6 +9,8 @@ import type {
   LeaveBalanceDto,
   LeaveRequestDto,
   LeaveRequestQueryParameters,
+  LeaveRolloverRequestDto,
+  LeaveRolloverResultDto,
   LeaveTypeDto,
   PagedResult,
   ReviewRequestDto,
@@ -156,6 +158,20 @@ export function useLeaveMutations() {
     },
   });
 
+  const rolloverLeaveBalancesMutation = useMutation({
+    mutationFn: async (dto?: LeaveRolloverRequestDto) => {
+      const res = await apiClient.post<ApiResponse<LeaveRolloverResultDto>>('/leave/rollover', dto ?? {});
+      return res.data.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['leave'] });
+      queryClient.invalidateQueries({ queryKey: ['leave-balances'] });
+      queryClient.invalidateQueries({ queryKey: ['my-leave-balances'] });
+      queryClient.invalidateQueries({ queryKey: ['reports', 'dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-kpi'] });
+    },
+  });
+
   return {
     createLeaveTypeMutation,
     upsertLeaveBalanceMutation,
@@ -163,5 +179,10 @@ export function useLeaveMutations() {
     approveLeaveRequestMutation,
     rejectLeaveRequestMutation,
     cancelLeaveRequestMutation,
+    rolloverLeaveBalancesMutation,
   };
+}
+
+export function useRolloverLeaveBalances() {
+  return useLeaveMutations().rolloverLeaveBalancesMutation;
 }

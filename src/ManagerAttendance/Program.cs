@@ -17,6 +17,7 @@ using ManagerAttendance.Repositories;
 using ManagerAttendance.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -203,6 +204,7 @@ try
     .AddDefaultTokenProviders();
 
     // 5. Configure Strict JWT Authentication & Policy-Based Authorization
+    builder.Services.Configure<AttendanceSecuritySettings>(builder.Configuration.GetSection("AttendanceSecurity"));
     var jwtSettingsSection = builder.Configuration.GetSection("JwtSettings");
     builder.Services.Configure<JwtSettings>(jwtSettingsSection);
     var jwtSettings = jwtSettingsSection.Get<JwtSettings>()
@@ -348,11 +350,15 @@ try
     builder.Services.AddScoped<IHolidayRepository, HolidayRepository>();
     builder.Services.AddScoped<INotificationRepository, NotificationRepository>();
     builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
+    builder.Services.AddScoped<IOfficeLocationRepository, OfficeLocationRepository>();
+    builder.Services.AddScoped<IAttendanceCorrectionRepository, AttendanceCorrectionRepository>();
     builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 
     builder.Services.AddScoped<IAuthService, AuthService>();
     builder.Services.AddScoped<IEmployeeService, EmployeeService>();
     builder.Services.AddScoped<IAttendanceService, AttendanceService>();
+    builder.Services.AddScoped<IAttendanceCorrectionService, AttendanceCorrectionService>();
+    builder.Services.AddScoped<IOfficeLocationService, OfficeLocationService>();
     builder.Services.AddScoped<IDepartmentService, DepartmentService>();
     builder.Services.AddScoped<IPositionService, PositionService>();
     builder.Services.AddScoped<IWorkShiftService, WorkShiftService>();
@@ -363,20 +369,32 @@ try
     builder.Services.AddScoped<IReportService, ReportService>();
     builder.Services.AddScoped<AttendanceRecurringJobs>();
     builder.Services.AddScoped<TokenCleanupJob>();
+    builder.Services.AddScoped<LeaveRolloverJob>();
+
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
 
     var app = builder.Build();
 
     // 8. Configure Middlewares Pipeline Order
+    app.UseForwardedHeaders();
     app.UseMiddleware<GlobalExceptionMiddleware>();
     app.UseSerilogRequestLogging();
 
-    // Enable Swagger UI at root URL (http://localhost:5000/)
-    app.UseSwagger();
-    app.UseSwaggerUI(c =>
+    // Enable Swagger UI only in Development or when explicitly enabled via configuration
+    if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Swagger:Enabled", false))
     {
-        c.SwaggerEndpoint("/swagger/v1/swagger.json", "ManagerAttendance API v1");
-        c.RoutePrefix = string.Empty;
-    });
+        app.UseSwagger();
+        app.UseSwaggerUI(c =>
+        {
+            c.SwaggerEndpoint("/swagger/v1/swagger.json", "ManagerAttendance API v1");
+            c.RoutePrefix = string.Empty;
+        });
+    }
 
     if (builder.Configuration.GetValue<bool>("EnableHttpsRedirection"))
     {
@@ -464,6 +482,12 @@ try
                     "cleanup-expired-refresh-tokens",
                     job => job.CleanupExpiredRefreshTokensAsync(CancellationToken.None),
                     "0 2 * * *",
+                    new RecurringJobOptions { TimeZone = vnTimeZone });
+
+                recurringJobManager.AddOrUpdate<LeaveRolloverJob>(
+                    "annual-leave-rollover",
+                    job => job.RunAnnualLeaveRolloverAsync(null, 5m, CancellationToken.None),
+                    "5 0 1 1 *",
                     new RecurringJobOptions { TimeZone = vnTimeZone });
 
                 logger.LogInformation("Registered Hangfire recurring jobs (Timezone: {TimeZoneId}).", vnTimeZone.Id);

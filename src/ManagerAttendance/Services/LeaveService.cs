@@ -163,8 +163,17 @@ public class LeaveService : ILeaveService
             throw new ArgumentException("EndDate must be on or after StartDate.");
         }
 
+        if (dto.Session != LeaveSession.FullDay && dto.EndDate != dto.StartDate)
+        {
+            throw new ArgumentException("Half-day leave requests must start and end on the same day.");
+        }
+
         var holidayDates = await _unitOfWork.Holidays.GetHolidayDatesInRangeAsync(dto.StartDate, dto.EndDate, cancellationToken);
         var daysByYear = CalculateWorkingDaysByYear(dto.StartDate, dto.EndDate, holidayDates);
+        if (dto.Session != LeaveSession.FullDay && daysByYear.ContainsKey(dto.StartDate.Year))
+        {
+            daysByYear[dto.StartDate.Year] = 0.5m;
+        }
         decimal totalWorkingDays = daysByYear.Values.Sum();
 
         if (totalWorkingDays <= 0m)
@@ -172,7 +181,9 @@ public class LeaveService : ILeaveService
             throw new ArgumentException("Selected date range contains no working days (only weekends or public holidays).");
         }
 
-        var hasOverlap = await _unitOfWork.Leave.HasOverlappingRequestAsync(employeeId, dto.StartDate, dto.EndDate, cancellationToken: cancellationToken);
+        var hasOverlap = dto.Session == LeaveSession.FullDay
+            ? await _unitOfWork.Leave.HasOverlappingRequestAsync(employeeId, dto.StartDate, dto.EndDate, cancellationToken: cancellationToken)
+            : await _unitOfWork.Leave.HasOverlappingSessionRequestAsync(employeeId, dto.StartDate, dto.EndDate, dto.Session, cancellationToken: cancellationToken);
         if (hasOverlap)
         {
             throw new ConflictException("You already have an active or approved leave request overlapping these dates.");
@@ -197,6 +208,7 @@ public class LeaveService : ILeaveService
             LeaveTypeId = dto.LeaveTypeId,
             StartDate = dto.StartDate,
             EndDate = dto.EndDate,
+            Session = dto.Session,
             TotalDays = totalWorkingDays,
             Reason = dto.Reason.Trim(),
             Status = RequestStatus.Pending,
@@ -205,7 +217,7 @@ public class LeaveService : ILeaveService
 
         await _unitOfWork.Leave.AddRequestAsync(request, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await InvalidateDashboardKpiCacheAsync(employeeId, employee.DepartmentId, cancellationToken);
+        await InvalidateDashboardKpiCacheAsync(employeeId, employee.DepartmentId, employee.DirectManagerId, cancellationToken);
 
         var created = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(request.Id, cancellationToken: cancellationToken);
         return _mapper.Map<LeaveRequestDto>(created ?? request);
@@ -216,7 +228,8 @@ public class LeaveService : ILeaveService
         int? approverEmployeeId,
         bool isDirectorOrAdmin,
         ReviewRequestDto? dto = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        AccessScope? approverScope = null)
     {
         if (!isDirectorOrAdmin && !approverEmployeeId.HasValue)
         {
@@ -245,6 +258,12 @@ public class LeaveService : ILeaveService
             if (approverEmployeeId.HasValue && request.EmployeeId == approverEmployeeId.Value && !isDirectorOrAdmin)
             {
                 throw new ForbiddenAccessException("You cannot approve your own leave request.");
+            }
+
+            if (approverScope is { IsManagerScoped: true } &&
+                !approverScope.CanAccessEmployee(request.EmployeeId, request.Employee?.DepartmentId, request.Employee?.DirectManagerId))
+            {
+                throw new ForbiddenAccessException("You can only review leave requests for employees in your department or direct team.");
             }
 
             var now = DateTime.UtcNow;
@@ -294,6 +313,10 @@ public class LeaveService : ILeaveService
             {
                 var holidayDates = await _unitOfWork.Holidays.GetHolidayDatesInRangeAsync(request.StartDate, request.EndDate, ct);
                 var daysByYear = CalculateWorkingDaysByYear(request.StartDate, request.EndDate, holidayDates);
+                if (request.Session != LeaveSession.FullDay && daysByYear.ContainsKey(request.StartDate.Year))
+                {
+                    daysByYear[request.StartDate.Year] = 0.5m;
+                }
                 if (daysByYear.Count == 0 || daysByYear.Values.Sum() != request.TotalDays)
                 {
                     daysByYear = new Dictionary<int, decimal> { [request.StartDate.Year] = request.TotalDays };
@@ -340,7 +363,7 @@ public class LeaveService : ILeaveService
         }, cancellationToken);
 
         var updated = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(updatedId, cancellationToken: cancellationToken);
-        await InvalidateDashboardKpiCacheAsync(updated?.EmployeeId, updated?.Employee?.DepartmentId, cancellationToken);
+        await InvalidateDashboardKpiCacheAsync(updated?.EmployeeId, updated?.Employee?.DepartmentId, updated?.Employee?.DirectManagerId, cancellationToken);
 
         if (_notificationService != null && updated?.Employee != null && !string.IsNullOrWhiteSpace(updated.Employee.UserId))
         {
@@ -381,7 +404,8 @@ public class LeaveService : ILeaveService
         int? approverEmployeeId,
         bool isDirectorOrAdmin,
         ReviewRequestDto? dto = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        AccessScope? approverScope = null)
     {
         if (!isDirectorOrAdmin && !approverEmployeeId.HasValue)
         {
@@ -415,6 +439,12 @@ public class LeaveService : ILeaveService
             throw new ForbiddenAccessException("You cannot reject your own leave request.");
         }
 
+        if (approverScope is { IsManagerScoped: true } &&
+            !approverScope.CanAccessEmployee(request.EmployeeId, request.Employee?.DepartmentId, request.Employee?.DirectManagerId))
+        {
+            throw new ForbiddenAccessException("You can only review leave requests for employees in your department or direct team.");
+        }
+
         var now = DateTime.UtcNow;
         if (isDirectorOrAdmin)
         {
@@ -436,7 +466,7 @@ public class LeaveService : ILeaveService
 
         var updated = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, cancellationToken: cancellationToken);
         var resultEntity = updated ?? request;
-        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, cancellationToken);
+        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, resultEntity.Employee?.DirectManagerId, cancellationToken);
 
         if (_notificationService != null && resultEntity.Employee != null && !string.IsNullOrWhiteSpace(resultEntity.Employee.UserId))
         {
@@ -475,29 +505,193 @@ public class LeaveService : ILeaveService
             throw new ConflictException("This leave request is currently being processed by another reviewer.");
         }
 
-        var request = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, trackChanges: true, cancellationToken)
-            ?? throw new KeyNotFoundException($"LeaveRequest with Id {requestId} not found.");
+        var wasApproved = false;
+        var vnToday = DateOnly.FromDateTime(TimeZoneHelper.CurrentVietnamTime);
+        LeaveRequest? cancelledRequest = null;
 
-        if (!isPrivilegedAdmin && request.EmployeeId != callerEmployeeId)
+        var updatedId = await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new ForbiddenAccessException("You can only cancel your own leave requests.");
+            var request = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, trackChanges: true, ct)
+                ?? throw new KeyNotFoundException($"LeaveRequest with Id {requestId} not found.");
+            cancelledRequest = request;
+
+            if (!isPrivilegedAdmin && request.EmployeeId != callerEmployeeId)
+            {
+                throw new ForbiddenAccessException("You can only cancel your own leave requests.");
+            }
+
+            if (request.Status == RequestStatus.Approved)
+            {
+                if (!isPrivilegedAdmin && request.StartDate <= vnToday)
+                {
+                    throw new InvalidOperationException("Approved leave requests starting today or earlier can only be cancelled by HR or Admin.");
+                }
+
+                wasApproved = true;
+                var leaveType = request.LeaveType ?? await _unitOfWork.Leave.GetLeaveTypeByIdAsync(request.LeaveTypeId, ct);
+                if (leaveType == null || leaveType.RequiresBalance)
+                {
+                    var holidayDates = await _unitOfWork.Holidays.GetHolidayDatesInRangeAsync(request.StartDate, request.EndDate, ct);
+                    var daysByYear = CalculateWorkingDaysByYear(request.StartDate, request.EndDate, holidayDates);
+                    if (request.Session != LeaveSession.FullDay && daysByYear.ContainsKey(request.StartDate.Year))
+                    {
+                        daysByYear[request.StartDate.Year] = 0.5m;
+                    }
+                    if (daysByYear.Count == 0 || daysByYear.Values.Sum() != request.TotalDays)
+                    {
+                        daysByYear = new Dictionary<int, decimal> { [request.StartDate.Year] = request.TotalDays };
+                    }
+
+                    var now = DateTime.UtcNow;
+                    foreach (var (year, daysToRefund) in daysByYear.OrderBy(kvp => kvp.Key))
+                    {
+                        var balance = await _unitOfWork.Leave.GetBalanceForUpdateAsync(request.EmployeeId, request.LeaveTypeId, year, ct);
+                        if (balance != null)
+                        {
+                            balance.UsedDays = Math.Max(0m, balance.UsedDays - daysToRefund);
+                            balance.UpdatedAt = now;
+                            _unitOfWork.Leave.UpdateBalance(balance);
+                        }
+                    }
+                }
+            }
+            else if (request.Status != RequestStatus.Pending && request.Status != RequestStatus.PendingExecutive)
+            {
+                throw new InvalidOperationException($"LeaveRequest with Id {requestId} cannot be cancelled from status '{request.Status}'.");
+            }
+
+            request.Status = RequestStatus.Cancelled;
+            request.UpdatedAt = DateTime.UtcNow;
+
+            _unitOfWork.Leave.UpdateRequest(request);
+            await _unitOfWork.SaveChangesAsync(ct);
+            return request.Id;
+        }, cancellationToken);
+
+        var updated = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(updatedId, cancellationToken: cancellationToken);
+        var resultEntity = updated ?? cancelledRequest!;
+        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, resultEntity.Employee?.DirectManagerId, cancellationToken);
+
+        if (wasApproved &&
+            isPrivilegedAdmin &&
+            resultEntity.EmployeeId != callerEmployeeId &&
+            _notificationService != null &&
+            resultEntity.Employee != null &&
+            !string.IsNullOrWhiteSpace(resultEntity.Employee.UserId))
+        {
+            try
+            {
+                await _notificationService.NotifyUserAsync(
+                    resultEntity.Employee.UserId,
+                    "Đơn nghỉ phép đã bị hủy",
+                    $"Đơn nghỉ phép #{resultEntity.Id} ({resultEntity.StartDate:dd/MM/yyyy} - {resultEntity.EndDate:dd/MM/yyyy}) đã được HR/Admin hủy và hoàn lại {resultEntity.TotalDays:0.##} ngày phép.",
+                    "LeaveCancelled",
+                    "LeaveRequest",
+                    resultEntity.Id,
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Failed to dispatch leave cancellation notification for request {RequestId}.", resultEntity.Id);
+            }
         }
 
-        if (request.Status != RequestStatus.Pending && request.Status != RequestStatus.PendingExecutive)
-        {
-            throw new InvalidOperationException($"LeaveRequest with Id {requestId} cannot be cancelled from status '{request.Status}'.");
-        }
-
-        request.Status = RequestStatus.Cancelled;
-        request.UpdatedAt = DateTime.UtcNow;
-
-        _unitOfWork.Leave.UpdateRequest(request);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-        var updated = await _unitOfWork.Leave.GetRequestByIdWithDetailsAsync(requestId, cancellationToken: cancellationToken);
-        var resultEntity = updated ?? request;
-        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, cancellationToken);
         return _mapper.Map<LeaveRequestDto>(resultEntity);
+    }
+
+    public async Task<LeaveRolloverResultDto> RolloverAnnualLeaveAsync(
+        int? targetYear = null,
+        decimal maxCarryOverDays = 5m,
+        CancellationToken cancellationToken = default)
+    {
+        var effectiveTargetYear = targetYear ?? DateOnly.FromDateTime(TimeZoneHelper.CurrentVietnamTime).Year;
+        var sourceYear = effectiveTargetYear - 1;
+        var cappedMaxCarryOver = Math.Max(0m, maxCarryOverDays);
+
+        await using var rolloverLock = _lockService != null
+            ? await _lockService.AcquireLockAsync($"lock:leave:rollover:{effectiveTargetYear}", TimeSpan.FromMinutes(2), cancellationToken)
+            : null;
+
+        if (_lockService != null && rolloverLock == null)
+        {
+            throw new ConflictException($"Leave rollover for year {effectiveTargetYear} is already in progress.");
+        }
+
+        LeaveRolloverResultDto? result = null;
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var leaveTypes = (await _unitOfWork.Leave.GetAllLeaveTypesAsync(includeInactive: false, ct))
+                .Where(lt => lt.RequiresBalance)
+                .ToList();
+            var activeEmployees = (await _unitOfWork.Employees.FindAsync(e => e.IsActive, trackChanges: false, ct))
+                .ToList();
+            var sourceBalances = (await _unitOfWork.Leave.GetBalancesByYearAsync(sourceYear, trackChanges: false, ct))
+                .ToDictionary(b => (b.EmployeeId, b.LeaveTypeId));
+            var existingTargets = (await _unitOfWork.Leave.GetBalancesByYearAsync(effectiveTargetYear, trackChanges: true, ct))
+                .ToDictionary(b => (b.EmployeeId, b.LeaveTypeId));
+
+            var now = DateTime.UtcNow;
+            var createdCount = 0;
+            var updatedCount = 0;
+            var totalCarriedOver = 0m;
+
+            foreach (var employee in activeEmployees)
+            {
+                foreach (var leaveType in leaveTypes)
+                {
+                    var key = (employee.Id, leaveType.Id);
+                    var isAnnual = string.Equals(leaveType.Code, "ANNUAL", StringComparison.OrdinalIgnoreCase);
+                    sourceBalances.TryGetValue(key, out var previousBalance);
+                    var carryOver = isAnnual && previousBalance != null
+                        ? Math.Min(cappedMaxCarryOver, Math.Max(0m, previousBalance.RemainingDays))
+                        : 0m;
+
+                    if (!existingTargets.TryGetValue(key, out var targetBalance))
+                    {
+                        var newBalance = new LeaveBalance
+                        {
+                            EmployeeId = employee.Id,
+                            LeaveTypeId = leaveType.Id,
+                            Year = effectiveTargetYear,
+                            EntitledDays = leaveType.DefaultDaysPerYear,
+                            CarriedOverDays = carryOver,
+                            UsedDays = 0m,
+                            UpdatedAt = now
+                        };
+                        await _unitOfWork.Leave.AddBalanceAsync(newBalance, ct);
+                        createdCount++;
+                        totalCarriedOver += carryOver;
+                    }
+                    else if (isAnnual && carryOver > 0m && targetBalance.CarriedOverDays == 0m)
+                    {
+                        targetBalance.CarriedOverDays = carryOver;
+                        targetBalance.UpdatedAt = now;
+                        _unitOfWork.Leave.UpdateBalance(targetBalance);
+                        updatedCount++;
+                        totalCarriedOver += carryOver;
+                    }
+                }
+            }
+
+            if (createdCount > 0 || updatedCount > 0)
+            {
+                await _unitOfWork.SaveChangesAsync(ct);
+            }
+
+            result = new LeaveRolloverResultDto
+            {
+                SourceYear = sourceYear,
+                TargetYear = effectiveTargetYear,
+                EmployeesProcessed = activeEmployees.Count,
+                BalancesCreated = createdCount,
+                BalancesUpdated = updatedCount,
+                TotalCarriedOverDays = totalCarriedOver
+            };
+
+            return 1;
+        }, cancellationToken);
+
+        return result!;
     }
 
     private static Dictionary<int, decimal> CalculateWorkingDaysByYear(DateOnly startDate, DateOnly endDate, HashSet<DateOnly> holidayDates)
@@ -515,26 +709,16 @@ public class LeaveService : ILeaveService
         return result;
     }
 
-    private async Task InvalidateDashboardKpiCacheAsync(int? employeeId, int? departmentId, CancellationToken cancellationToken)
+    private Task InvalidateDashboardKpiCacheAsync(int? employeeId, int? departmentId, int? directManagerId, CancellationToken cancellationToken)
     {
-        if (_cacheService == null)
-        {
-            return;
-        }
-
         var vnToday = DateOnly.FromDateTime(TimeZoneHelper.CurrentVietnamTime);
-        var keys = new List<string> { CacheKeys.DashboardKpi("org", vnToday) };
-
-        if (employeeId.HasValue)
-        {
-            keys.Add(CacheKeys.DashboardKpi($"emp:{employeeId.Value}", vnToday));
-        }
-
-        if (departmentId.HasValue)
-        {
-            keys.Add(CacheKeys.DashboardKpi($"dept:{departmentId.Value}", vnToday));
-        }
-
-        await _cacheService.RemoveManyAsync(keys, cancellationToken);
+        return CacheInvalidationHelper.InvalidateDashboardKpiAsync(
+            _cacheService,
+            _unitOfWork,
+            employeeId,
+            departmentId,
+            directManagerId,
+            vnToday,
+            cancellationToken);
     }
 }

@@ -59,6 +59,7 @@ export default function ShiftsPage() {
   const [breakStart, setBreakStart] = useState('12:00');
   const [breakEnd, setBreakEnd] = useState('13:00');
   const [gracePeriodMinutes, setGracePeriodMinutes] = useState(15);
+  const [isOvernight, setIsOvernight] = useState(false);
   const [isDefault, setIsDefault] = useState(false);
   const [isActive, setIsActive] = useState(true);
 
@@ -106,6 +107,7 @@ export default function ShiftsPage() {
     setBreakStart('12:00');
     setBreakEnd('13:00');
     setGracePeriodMinutes(15);
+    setIsOvernight(false);
     setIsDefault(false);
     setIsActive(true);
     setShiftModalOpen(true);
@@ -120,6 +122,7 @@ export default function ShiftsPage() {
     setBreakStart(toInputTime(shift.breakStart));
     setBreakEnd(toInputTime(shift.breakEnd));
     setGracePeriodMinutes(shift.gracePeriodMinutes);
+    setIsOvernight(shift.isOvernight);
     setIsDefault(shift.isDefault);
     setIsActive(shift.isActive);
     setShiftModalOpen(true);
@@ -139,6 +142,7 @@ export default function ShiftsPage() {
             breakStart: hasBreak ? toApiTime(breakStart) : null,
             breakEnd: hasBreak ? toApiTime(breakEnd) : null,
             gracePeriodMinutes: Number(gracePeriodMinutes),
+            isOvernight,
             isDefault,
             isActive,
           },
@@ -153,6 +157,7 @@ export default function ShiftsPage() {
           breakStart: hasBreak ? toApiTime(breakStart) : null,
           breakEnd: hasBreak ? toApiTime(breakEnd) : null,
           gracePeriodMinutes: Number(gracePeriodMinutes),
+          isOvernight,
           isDefault,
         });
         toast.success('Tạo ca làm việc thành công', name);
@@ -318,6 +323,11 @@ export default function ShiftsPage() {
                         <td className="px-5 py-3.5 font-semibold text-slate-900">{shift.name}</td>
                         <td className="px-5 py-3.5 font-mono text-xs tabular-nums">
                           {toInputTime(shift.startTime)} – {toInputTime(shift.endTime)}
+                          {shift.isOvernight && (
+                            <span className="ml-1.5 inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                              Qua đêm
+                            </span>
+                          )}
                         </td>
                         <td className="px-5 py-3.5 font-mono text-xs tabular-nums">
                           {shift.breakStart && shift.breakEnd
@@ -551,6 +561,15 @@ export default function ShiftsPage() {
               />
             </div>
             <div className="space-y-2 pt-3">
+              <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isOvernight}
+                  onChange={(e) => setIsOvernight(e.target.checked)}
+                  className="w-4 h-4 text-blue-600"
+                />
+                Ca qua đêm (kết thúc ngày hôm sau)
+              </label>
               <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"

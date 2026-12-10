@@ -8,6 +8,9 @@ public class CheckInDtoValidator : AbstractValidator<CheckInDto>
     public CheckInDtoValidator()
     {
         RuleFor(x => x.Notes).MaximumLength(500).When(x => x.Notes != null);
+        RuleFor(x => x.Latitude).InclusiveBetween(-90, 90).When(x => x.Latitude.HasValue);
+        RuleFor(x => x.Longitude).InclusiveBetween(-180, 180).When(x => x.Longitude.HasValue);
+        RuleFor(x => x.DeviceInfo).MaximumLength(200).When(x => x.DeviceInfo != null);
     }
 }
 
@@ -16,6 +19,23 @@ public class CheckOutDtoValidator : AbstractValidator<CheckOutDto>
     public CheckOutDtoValidator()
     {
         RuleFor(x => x.Notes).MaximumLength(500).When(x => x.Notes != null);
+        RuleFor(x => x.Latitude).InclusiveBetween(-90, 90).When(x => x.Latitude.HasValue);
+        RuleFor(x => x.Longitude).InclusiveBetween(-180, 180).When(x => x.Longitude.HasValue);
+        RuleFor(x => x.DeviceInfo).MaximumLength(200).When(x => x.DeviceInfo != null);
+    }
+}
+
+public class UpdateAttendanceDtoValidator : AbstractValidator<UpdateAttendanceDto>
+{
+    public UpdateAttendanceDtoValidator()
+    {
+        RuleFor(x => x.ArrivalTime).NotEmpty().WithMessage("ArrivalTime is required.");
+        RuleFor(x => x.DepartureTime)
+            .GreaterThanOrEqualTo(x => x.ArrivalTime)
+            .When(x => x.DepartureTime.HasValue)
+            .WithMessage("DepartureTime must be on or after ArrivalTime.");
+        RuleFor(x => x.Notes).MaximumLength(500).When(x => x.Notes != null);
+        RuleFor(x => x.AuditReason).MaximumLength(300).When(x => x.AuditReason != null);
     }
 }
 

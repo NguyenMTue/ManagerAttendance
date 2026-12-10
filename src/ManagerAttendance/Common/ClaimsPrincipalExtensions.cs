@@ -5,12 +5,76 @@ namespace ManagerAttendance.Common;
 
 public static class ClaimsPrincipalExtensions
 {
-    public static bool IsPrivilegedViewer(this ClaimsPrincipal user)
+    public static bool IsOrgWideViewer(this ClaimsPrincipal user)
     {
         return user.IsInRole(AppRoles.Admin)
             || user.IsInRole(AppRoles.Director)
-            || user.IsInRole(AppRoles.HR)
-            || user.IsInRole(AppRoles.Manager);
+            || user.IsInRole(AppRoles.HR);
+    }
+
+    public static bool IsScopedManager(this ClaimsPrincipal user)
+    {
+        return user.IsInRole(AppRoles.Manager) && !user.IsOrgWideViewer();
+    }
+
+    public static bool IsPrivilegedViewer(this ClaimsPrincipal user)
+    {
+        return user.IsOrgWideViewer() || user.IsInRole(AppRoles.Manager);
+    }
+
+    public static async Task<AccessScope> ResolveAccessScopeAsync(
+        this ClaimsPrincipal user,
+        IUnitOfWork unitOfWork,
+        CancellationToken cancellationToken = default)
+    {
+        var employeeId = await user.ResolveEmployeeIdAsync(unitOfWork, cancellationToken);
+        if (user.IsOrgWideViewer())
+        {
+            return AccessScope.OrgWide(employeeId);
+        }
+
+        if (user.IsInRole(AppRoles.Manager) && employeeId.HasValue && unitOfWork.Employees != null)
+        {
+            var managerEmployee = await unitOfWork.Employees.GetByIdAsync(employeeId.Value, cancellationToken);
+            if (managerEmployee != null)
+            {
+                return AccessScope.ManagerScoped(managerEmployee.Id, managerEmployee.DepartmentId);
+            }
+        }
+
+        return AccessScope.SelfOnly(employeeId);
+    }
+
+    public static async Task<bool> CanAccessTargetEmployeeAsync(
+        this ClaimsPrincipal user,
+        IUnitOfWork unitOfWork,
+        int targetEmployeeId,
+        CancellationToken cancellationToken = default)
+    {
+        if (user.IsOrgWideViewer())
+        {
+            return true;
+        }
+
+        if (user.IsScopedManager())
+        {
+            var scope = await user.ResolveAccessScopeAsync(unitOfWork, cancellationToken);
+            if (!scope.IsManagerScoped)
+            {
+                return false;
+            }
+
+            if (targetEmployeeId == scope.CallerEmployeeId)
+            {
+                return true;
+            }
+
+            var target = await unitOfWork.Employees.GetByIdAsync(targetEmployeeId, cancellationToken);
+            return target != null && scope.CanAccessEmployee(target.Id, target.DepartmentId, target.DirectManagerId);
+        }
+
+        var currentEmpId = await user.ResolveEmployeeIdAsync(unitOfWork, cancellationToken);
+        return currentEmpId.HasValue && currentEmpId.Value == targetEmployeeId;
     }
 
     public static async Task<int?> ResolveEmployeeIdAsync(

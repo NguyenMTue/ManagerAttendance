@@ -1,3 +1,4 @@
+using ManagerAttendance.Enums;
 using ManagerAttendance.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -23,6 +24,15 @@ public class AttendanceRecordConfiguration : IEntityTypeConfiguration<Attendance
 
         builder.Property(a => a.Notes)
             .HasMaxLength(500);
+
+        builder.Property(a => a.CheckInIp)
+            .HasMaxLength(64);
+
+        builder.Property(a => a.CheckOutIp)
+            .HasMaxLength(64);
+
+        builder.Property(a => a.LocationValidationStatus)
+            .HasDefaultValue(LocationValidationStatus.NotRequired);
 
         builder.Property(a => a.CreatedAt)
             .HasDefaultValueSql("NOW()");

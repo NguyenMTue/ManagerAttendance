@@ -28,6 +28,8 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUser>
     public DbSet<Holiday> Holidays => Set<Holiday>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<AttendanceCorrectionRequest> AttendanceCorrectionRequests => Set<AttendanceCorrectionRequest>();
+    public DbSet<OfficeLocation> OfficeLocations => Set<OfficeLocation>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

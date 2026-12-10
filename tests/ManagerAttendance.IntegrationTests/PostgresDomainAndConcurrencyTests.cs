@@ -158,4 +158,141 @@ public class PostgresDomainAndConcurrencyTests
         using var jsonDoc = JsonDocument.Parse(auditEntry.NewValues);
         jsonDoc.RootElement.ValueKind.ShouldBe(JsonValueKind.Object);
     }
+
+    [Test]
+    public async Task Phase8_OfficeLocation_OvernightShift_CorrectionAndHalfDayLeaveRefund_ShouldPersistAndAuditInPostgres()
+    {
+        var (adminClient, _) = await IntegrationTestFixture.CreateAuthenticatedClientAsync("admin@attendance.com", "Admin123!");
+        var (empClient, empAuth) = await IntegrationTestFixture.CreateAuthenticatedClientAsync("dev.frontend@attendance.com", "Employee123!");
+        var (managerClient, _) = await IntegrationTestFixture.CreateAuthenticatedClientAsync("manager.it@attendance.com", "Manager123!");
+        using var _1 = adminClient;
+        using var _2 = empClient;
+        using var _3 = managerClient;
+
+        var unique = Guid.NewGuid().ToString("N")[..8];
+
+        // 1. Create OfficeLocation and Overnight WorkShift
+        var locRes = await adminClient.PostAsJsonAsync("/api/office-locations", new CreateOfficeLocationDto
+        {
+            Name = $"Branch Office {unique}",
+            Address = "District 1, HCMC",
+            Latitude = 10.7721,
+            Longitude = 106.6983,
+            AllowedRadiusMeters = 250,
+            AllowedIpCidrs = "10.10.0.0/16"
+        }, IntegrationTestFixture.JsonOptions);
+        locRes.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        var shiftRes = await adminClient.PostAsJsonAsync("/api/workshifts", new CreateWorkShiftDto
+        {
+            Code = $"NGH-{unique[..5]}".ToUpperInvariant(),
+            Name = $"Overnight Support {unique}",
+            StartTime = new TimeOnly(22, 0),
+            EndTime = new TimeOnly(6, 0),
+            BreakStart = new TimeOnly(2, 0),
+            BreakEnd = new TimeOnly(2, 30),
+            GracePeriodMinutes = 15,
+            IsOvernight = true,
+            IsDefault = false
+        }, IntegrationTestFixture.JsonOptions);
+        shiftRes.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var shiftPayload = await shiftRes.Content.ReadFromJsonAsync<ApiResponse<WorkShiftDto>>(IntegrationTestFixture.JsonOptions);
+        shiftPayload.ShouldNotBeNull();
+        shiftPayload.Data.ShouldNotBeNull();
+        shiftPayload.Data!.IsOvernight.ShouldBeTrue();
+
+        // 2. Employee submits MissingRecord attendance correction for a past day and Manager approves it
+        var vnToday = DateOnly.FromDateTime(TimeZoneHelper.CurrentVietnamTime);
+        var corrTargetDate = vnToday.AddDays(-5);
+        while (corrTargetDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+        {
+            corrTargetDate = corrTargetDate.AddDays(-1);
+        }
+
+        var dayStartUtc = TimeZoneHelper.GetDayRangeUtcInVietnam(corrTargetDate.ToDateTime(TimeOnly.MinValue)).StartUtc;
+        var corrRes = await empClient.PostAsJsonAsync("/api/attendance-corrections", new CreateAttendanceCorrectionDto
+        {
+            TargetDate = corrTargetDate,
+            CorrectionType = CorrectionType.MissingRecord,
+            RequestedArrivalTime = dayStartUtc.AddHours(8).AddMinutes(30),
+            RequestedDepartureTime = dayStartUtc.AddHours(17).AddMinutes(30),
+            Reason = $"Integration test correction {unique}"
+        }, IntegrationTestFixture.JsonOptions);
+        corrRes.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var corrPayload = await corrRes.Content.ReadFromJsonAsync<ApiResponse<AttendanceCorrectionRequestDto>>(IntegrationTestFixture.JsonOptions);
+        corrPayload.ShouldNotBeNull();
+        corrPayload.Data.ShouldNotBeNull();
+        var corrId = corrPayload.Data!.Id;
+
+        var approveCorrRes = await managerClient.PutAsJsonAsync(
+            $"/api/attendance-corrections/{corrId}/approve",
+            new ReviewRequestDto { Notes = "Approved by manager" },
+            IntegrationTestFixture.JsonOptions);
+        approveCorrRes.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var approveCorrPayload = await approveCorrRes.Content.ReadFromJsonAsync<ApiResponse<AttendanceCorrectionRequestDto>>(IntegrationTestFixture.JsonOptions);
+        approveCorrPayload.ShouldNotBeNull();
+        approveCorrPayload.Data.ShouldNotBeNull();
+        approveCorrPayload.Data!.Status.ShouldBe("Approved");
+
+        // 3. Employee submits Morning half-day leave (0.5) in the future, Manager approves, then employee cancels to refund UsedDays
+        int employeeId = empAuth.EmployeeId!.Value;
+        int annualTypeId;
+        DateOnly futureDate = vnToday.AddDays(21);
+        decimal beforeUsedDays;
+
+        using (var scope = IntegrationTestFixture.Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            annualTypeId = (await db.LeaveTypes.AsNoTracking().FirstAsync(lt => lt.Code == "ANNUAL")).Id;
+            var holidays = await db.Holidays.AsNoTracking().Where(h => h.Date.Year == futureDate.Year || h.IsRecurringAnnually).ToListAsync();
+            while (futureDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday ||
+                   holidays.Any(h => h.Date == futureDate || (h.IsRecurringAnnually && h.Date.Month == futureDate.Month && h.Date.Day == futureDate.Day)))
+            {
+                futureDate = futureDate.AddDays(1);
+            }
+
+            var balance = await db.LeaveBalances.AsNoTracking()
+                .FirstOrDefaultAsync(b => b.EmployeeId == employeeId && b.LeaveTypeId == annualTypeId && b.Year == futureDate.Year);
+            beforeUsedDays = balance?.UsedDays ?? 0m;
+        }
+
+        var leaveRes = await empClient.PostAsJsonAsync("/api/leave/requests", new CreateLeaveRequestDto
+        {
+            LeaveTypeId = annualTypeId,
+            StartDate = futureDate,
+            EndDate = futureDate,
+            Session = LeaveSession.Morning,
+            Reason = $"Half-day integration test {unique}"
+        }, IntegrationTestFixture.JsonOptions);
+        leaveRes.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var leavePayload = await leaveRes.Content.ReadFromJsonAsync<ApiResponse<LeaveRequestDto>>(IntegrationTestFixture.JsonOptions);
+        leavePayload.ShouldNotBeNull();
+        leavePayload.Data.ShouldNotBeNull();
+        var leaveRequestId = leavePayload.Data!.Id;
+        leavePayload.Data!.TotalDays.ShouldBe(0.5m);
+        leavePayload.Data!.Session.ShouldBe("Morning");
+
+        var approveLeaveRes = await managerClient.PutAsJsonAsync(
+            $"/api/leave/requests/{leaveRequestId}/approve",
+            new ReviewRequestDto { Notes = "Approved half-day" },
+            IntegrationTestFixture.JsonOptions);
+        approveLeaveRes.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var cancelLeaveRes = await empClient.PutAsync($"/api/leave/requests/{leaveRequestId}/cancel", content: null);
+        cancelLeaveRes.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        using var verifyScope = IntegrationTestFixture.Factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
+        var persistedCorrection = await verifyDb.AttendanceCorrectionRequests.AsNoTracking().FirstAsync(c => c.Id == corrId);
+        persistedCorrection.Status.ShouldBe(RequestStatus.Approved);
+        persistedCorrection.AttendanceRecordId.ShouldNotBeNull();
+
+        var cancelledLeave = await verifyDb.LeaveRequests.AsNoTracking().FirstAsync(l => l.Id == leaveRequestId);
+        cancelledLeave.Status.ShouldBe(RequestStatus.Cancelled);
+
+        var refundedBalance = await verifyDb.LeaveBalances.AsNoTracking()
+            .FirstAsync(b => b.EmployeeId == employeeId && b.LeaveTypeId == annualTypeId && b.Year == futureDate.Year);
+        refundedBalance.UsedDays.ShouldBe(beforeUsedDays);
+    }
 }

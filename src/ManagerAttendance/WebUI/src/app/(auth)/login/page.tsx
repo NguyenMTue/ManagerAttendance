@@ -17,6 +17,10 @@ const loginSchema = z.object({
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
+const showDemoAccounts =
+  process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS === 'true' ||
+  (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS !== 'false');
+
 function LoginFormContent() {
   const { login } = useAuth();
   const toast = useToast();
@@ -138,54 +142,56 @@ function LoginFormContent() {
           </button>
         </form>
 
-        <div className="mt-6 pt-5 border-t border-slate-200 space-y-2.5">
-          <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500">
-            <ShieldCheck className="w-4 h-4 text-blue-600" aria-hidden="true" />
-            <span>Tài khoản mẫu (Seed Data)</span>
+        {showDemoAccounts && (
+          <div className="mt-6 pt-5 border-t border-slate-200 space-y-2.5">
+            <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500">
+              <ShieldCheck className="w-4 h-4 text-blue-600" aria-hidden="true" />
+              <span>Tài khoản mẫu (Seed Data)</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => fillDemo('admin@attendance.com', 'Admin123!')}
+                className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-700 font-medium transition-colors cursor-pointer text-left"
+              >
+                <div className="font-bold text-slate-900">Admin</div>
+                <div className="truncate text-[11px] text-slate-500">admin@attendance.com</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => fillDemo('director@attendance.com', 'Director123!')}
+                className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-700 font-medium transition-colors cursor-pointer text-left"
+              >
+                <div className="font-bold text-slate-900">Director</div>
+                <div className="truncate text-[11px] text-slate-500">director@attendance.com</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => fillDemo('hr@attendance.com', 'Hr123456!')}
+                className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-700 font-medium transition-colors cursor-pointer text-left"
+              >
+                <div className="font-bold text-slate-900">HR</div>
+                <div className="truncate text-[11px] text-slate-500">hr@attendance.com</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => fillDemo('manager.it@attendance.com', 'Manager123!')}
+                className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-700 font-medium transition-colors cursor-pointer text-left"
+              >
+                <div className="font-bold text-slate-900">Manager</div>
+                <div className="truncate text-[11px] text-slate-500">manager.it@attendance.com</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => fillDemo('dev.backend@attendance.com', 'Employee123!')}
+                className="col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-700 font-medium transition-colors cursor-pointer text-left"
+              >
+                <div className="font-bold text-slate-900">Employee (Developer)</div>
+                <div className="truncate text-[11px] text-slate-500">dev.backend@attendance.com</div>
+              </button>
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() => fillDemo('admin@attendance.com', 'Admin123!')}
-              className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-700 font-medium transition-colors cursor-pointer text-left"
-            >
-              <div className="font-bold text-slate-900">Admin</div>
-              <div className="truncate text-[11px] text-slate-500">admin@attendance.com</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => fillDemo('director@attendance.com', 'Director123!')}
-              className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-700 font-medium transition-colors cursor-pointer text-left"
-            >
-              <div className="font-bold text-slate-900">Director</div>
-              <div className="truncate text-[11px] text-slate-500">director@attendance.com</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => fillDemo('hr@attendance.com', 'Hr123456!')}
-              className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-700 font-medium transition-colors cursor-pointer text-left"
-            >
-              <div className="font-bold text-slate-900">HR</div>
-              <div className="truncate text-[11px] text-slate-500">hr@attendance.com</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => fillDemo('manager.it@attendance.com', 'Manager123!')}
-              className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-700 font-medium transition-colors cursor-pointer text-left"
-            >
-              <div className="font-bold text-slate-900">Manager</div>
-              <div className="truncate text-[11px] text-slate-500">manager.it@attendance.com</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => fillDemo('dev.backend@attendance.com', 'Employee123!')}
-              className="col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-700 font-medium transition-colors cursor-pointer text-left"
-            >
-              <div className="font-bold text-slate-900">Employee (Developer)</div>
-              <div className="truncate text-[11px] text-slate-500">dev.backend@attendance.com</div>
-            </button>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

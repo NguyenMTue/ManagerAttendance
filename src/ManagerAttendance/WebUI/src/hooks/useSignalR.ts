@@ -3,12 +3,27 @@
 import { useEffect, useState } from 'react';
 import * as signalR from '@microsoft/signalr';
 import { useQueryClient } from '@tanstack/react-query';
-import { getAccessToken, getHubBaseUrl, isManagementRole } from '@/lib/auth-storage';
+import { getHubBaseUrl, isManagementRole } from '@/lib/auth-storage';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/providers/ToastProvider';
 import type { AttendanceRecordDto, NotificationDto } from '@/types';
 
 export type SignalRConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+
+async function fetchSignalRToken(): Promise<string> {
+  try {
+    const res = await fetch('/api/session/hub-token', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) return '';
+    const data = (await res.json()) as { token?: string | null };
+    return data.token || '';
+  } catch {
+    return '';
+  }
+}
 
 export function useSignalR() {
   const { isAuthenticated, user } = useAuth();
@@ -21,17 +36,12 @@ export function useSignalR() {
       return;
     }
 
-    const token = getAccessToken();
-    if (!token) {
-      return;
-    }
-
     let disposed = false;
     const hubUrl = `${getHubBaseUrl()}/hubs/notifications`;
 
     const connection = new signalR.HubConnectionBuilder()
       .withUrl(hubUrl, {
-        accessTokenFactory: () => getAccessToken() || '',
+        accessTokenFactory: () => fetchSignalRToken(),
       })
       .withAutomaticReconnect([0, 2000, 5000, 15000, 30000])
       .configureLogging(signalR.LogLevel.Warning)
@@ -47,6 +57,10 @@ export function useSignalR() {
       } else if (notification.relatedEntity === 'OvertimeRequest') {
         queryClient.invalidateQueries({ queryKey: ['overtime'] });
       } else if (notification.relatedEntity === 'AttendanceRecord') {
+        queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      } else if (notification.relatedEntity === 'AttendanceCorrectionRequest') {
+        queryClient.invalidateQueries({ queryKey: ['attendance-corrections'] });
+        queryClient.invalidateQueries({ queryKey: ['my-attendance-corrections'] });
         queryClient.invalidateQueries({ queryKey: ['attendance'] });
       }
     });

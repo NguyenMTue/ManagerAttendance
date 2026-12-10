@@ -15,6 +15,10 @@ public class LeaveBalanceConfiguration : IEntityTypeConfiguration<LeaveBalance>
         builder.Property(lb => lb.EntitledDays)
             .HasPrecision(5, 2);
 
+        builder.Property(lb => lb.CarriedOverDays)
+            .HasPrecision(5, 2)
+            .HasDefaultValue(0m);
+
         builder.Property(lb => lb.UsedDays)
             .HasPrecision(5, 2);
 

@@ -1,5 +1,6 @@
 using FluentValidation;
 using ManagerAttendance.DTOs;
+using ManagerAttendance.Enums;
 
 namespace ManagerAttendance.Validators;
 
@@ -31,7 +32,25 @@ public class CreateLeaveRequestDtoValidator : AbstractValidator<CreateLeaveReque
     {
         RuleFor(x => x.LeaveTypeId).GreaterThan(0);
         RuleFor(x => x.EndDate).GreaterThanOrEqualTo(x => x.StartDate).WithMessage("EndDate must be on or after StartDate.");
+        RuleFor(x => x.Session).IsInEnum().WithMessage("Session must be FullDay, Morning, or Afternoon.");
+        RuleFor(x => x.EndDate)
+            .Equal(x => x.StartDate)
+            .When(x => x.Session != LeaveSession.FullDay)
+            .WithMessage("Half-day leave requests must start and end on the same day.");
         RuleFor(x => x.Reason).NotEmpty().WithMessage("Reason is required.").MaximumLength(500);
+    }
+}
+
+public class LeaveRolloverRequestDtoValidator : AbstractValidator<LeaveRolloverRequestDto>
+{
+    public LeaveRolloverRequestDtoValidator()
+    {
+        RuleFor(x => x.TargetYear)
+            .InclusiveBetween(2000, 2100)
+            .When(x => x.TargetYear.HasValue);
+        RuleFor(x => x.MaxCarryOverDays)
+            .InclusiveBetween(0m, 30m)
+            .WithMessage("MaxCarryOverDays must be between 0 and 30.");
     }
 }
 

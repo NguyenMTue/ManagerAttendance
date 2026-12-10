@@ -34,9 +34,28 @@ public class ReportsController : ControllerBase
         var isManagement = User.IsPrivilegedViewer();
         var callerEmployeeId = await User.ResolveEmployeeIdAsync(_unitOfWork, cancellationToken);
 
+        int? scopedManagerId = null;
+        int? scopedDepartmentId = null;
+
         if (!isManagement)
         {
             departmentId = null;
+        }
+        else if (User.IsScopedManager())
+        {
+            var scope = await User.ResolveAccessScopeAsync(_unitOfWork, cancellationToken);
+            if (!scope.IsManagerScoped)
+            {
+                return Forbid();
+            }
+
+            if (departmentId.HasValue && departmentId.Value != scope.DepartmentId)
+            {
+                return Forbid();
+            }
+
+            scopedManagerId = scope.CallerEmployeeId;
+            scopedDepartmentId = scope.DepartmentId;
         }
 
         var kpi = await _reportService.GetDashboardKpiAsync(
@@ -44,7 +63,9 @@ public class ReportsController : ControllerBase
             departmentId,
             callerEmployeeId,
             isManagement,
-            cancellationToken);
+            cancellationToken,
+            scopedManagerId,
+            scopedDepartmentId);
 
         return Ok(ApiResponse<DashboardKpiDto>.Ok(kpi, "Dashboard KPI retrieved successfully."));
     }
@@ -60,9 +81,10 @@ public class ReportsController : ControllerBase
         [FromQuery] int? employeeId = null,
         CancellationToken cancellationToken = default)
     {
-        var vnNow = TimeZoneHelper.CurrentVietnamTime;
-        var targetYear = year ?? vnNow.Year;
-        var targetMonth = month ?? vnNow.Month;
+        var (targetYear, targetMonth) = ResolvePeriod(year, month);
+
+        int? scopedManagerId = null;
+        int? scopedDepartmentId = null;
 
         if (!User.IsPrivilegedViewer())
         {
@@ -75,13 +97,25 @@ public class ReportsController : ControllerBase
             employeeId = callerEmployeeId.Value;
             departmentId = null;
         }
+        else
+        {
+            var scopeCheck = await ResolveManagerReportScopeAsync(departmentId, employeeId, cancellationToken);
+            if (scopeCheck.ErrorResult != null)
+            {
+                return scopeCheck.ErrorResult;
+            }
+            scopedManagerId = scopeCheck.ScopedManagerId;
+            scopedDepartmentId = scopeCheck.ScopedDepartmentId;
+        }
 
         var report = await _reportService.GetMonthlyTimesheetAsync(
             targetYear,
             targetMonth,
             departmentId,
             employeeId,
-            cancellationToken);
+            cancellationToken,
+            scopedManagerId,
+            scopedDepartmentId);
 
         return Ok(ApiResponse<MonthlyTimesheetReportDto>.Ok(report, "Monthly timesheet retrieved successfully."));
     }
@@ -97,13 +131,21 @@ public class ReportsController : ControllerBase
         [FromQuery] int? employeeId = null,
         CancellationToken cancellationToken = default)
     {
+        var scopeCheck = await ResolveManagerReportScopeAsync(departmentId, employeeId, cancellationToken);
+        if (scopeCheck.ErrorResult != null)
+        {
+            return scopeCheck.ErrorResult;
+        }
+
         var (targetYear, targetMonth) = ResolvePeriod(year, month);
         var export = await _reportService.ExportMonthlyTimesheetExcelAsync(
             targetYear,
             targetMonth,
             departmentId,
             employeeId,
-            cancellationToken);
+            cancellationToken,
+            scopeCheck.ScopedManagerId,
+            scopeCheck.ScopedDepartmentId);
 
         return File(export.Content, export.ContentType, export.FileName);
     }
@@ -119,13 +161,21 @@ public class ReportsController : ControllerBase
         [FromQuery] int? employeeId = null,
         CancellationToken cancellationToken = default)
     {
+        var scopeCheck = await ResolveManagerReportScopeAsync(departmentId, employeeId, cancellationToken);
+        if (scopeCheck.ErrorResult != null)
+        {
+            return scopeCheck.ErrorResult;
+        }
+
         var (targetYear, targetMonth) = ResolvePeriod(year, month);
         var export = await _reportService.ExportMonthlyTimesheetCsvAsync(
             targetYear,
             targetMonth,
             departmentId,
             employeeId,
-            cancellationToken);
+            cancellationToken,
+            scopeCheck.ScopedManagerId,
+            scopeCheck.ScopedDepartmentId);
 
         return File(export.Content, export.ContentType, export.FileName);
     }
@@ -141,15 +191,56 @@ public class ReportsController : ControllerBase
         [FromQuery] int? employeeId = null,
         CancellationToken cancellationToken = default)
     {
+        var scopeCheck = await ResolveManagerReportScopeAsync(departmentId, employeeId, cancellationToken);
+        if (scopeCheck.ErrorResult != null)
+        {
+            return scopeCheck.ErrorResult;
+        }
+
         var (targetYear, targetMonth) = ResolvePeriod(year, month);
         var export = await _reportService.ExportMonthlyTimesheetPdfAsync(
             targetYear,
             targetMonth,
             departmentId,
             employeeId,
-            cancellationToken);
+            cancellationToken,
+            scopeCheck.ScopedManagerId,
+            scopeCheck.ScopedDepartmentId);
 
         return File(export.Content, export.ContentType, export.FileName);
+    }
+
+    private async Task<(IActionResult? ErrorResult, int? ScopedManagerId, int? ScopedDepartmentId)> ResolveManagerReportScopeAsync(
+        int? requestedDepartmentId,
+        int? requestedEmployeeId,
+        CancellationToken cancellationToken)
+    {
+        if (!User.IsScopedManager())
+        {
+            return (null, null, null);
+        }
+
+        var scope = await User.ResolveAccessScopeAsync(_unitOfWork, cancellationToken);
+        if (!scope.IsManagerScoped)
+        {
+            return (Forbid(), null, null);
+        }
+
+        if (requestedDepartmentId.HasValue && requestedDepartmentId.Value != scope.DepartmentId)
+        {
+            return (Forbid(), null, null);
+        }
+
+        if (requestedEmployeeId.HasValue && requestedEmployeeId.Value != scope.CallerEmployeeId)
+        {
+            var target = await _unitOfWork.Employees.GetByIdAsync(requestedEmployeeId.Value, cancellationToken);
+            if (target == null || !scope.CanAccessEmployee(target.Id, target.DepartmentId, target.DirectManagerId))
+            {
+                return (Forbid(), null, null);
+            }
+        }
+
+        return (null, scope.CallerEmployeeId, scope.DepartmentId);
     }
 
     private static (int Year, int Month) ResolvePeriod(int? year, int? month)

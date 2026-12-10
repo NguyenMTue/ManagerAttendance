@@ -18,6 +18,9 @@ export interface PagedResult<T> {
 }
 
 export type AttendanceStatus = 'Present' | 'Late' | 'LeftEarly' | 'Absent';
+export type LocationValidationStatus = 'NotRequired' | 'Verified' | 'OutsideGeofence' | 'UntrustedIp' | 'NotProvided';
+export type CorrectionType = 'ForgotCheckIn' | 'ForgotCheckOut' | 'WrongTime' | 'MissingRecord';
+export type LeaveSession = 'FullDay' | 'Morning' | 'Afternoon';
 export type EmploymentStatus = 'Active' | 'Probation' | 'Terminated';
 export type RequestStatus = 'Pending' | 'PendingExecutive' | 'Approved' | 'Rejected' | 'Cancelled';
 export type BandType = 'Junior' | 'Mid' | 'Senior' | 'Lead' | 'Principal';
@@ -99,17 +102,103 @@ export interface AttendanceRecordDto {
   workingHours: number;
   overtimeHours: number;
   notes?: string | null;
+  checkInIp?: string | null;
+  checkInLatitude?: number | null;
+  checkInLongitude?: number | null;
+  checkOutIp?: string | null;
+  checkOutLatitude?: number | null;
+  checkOutLongitude?: number | null;
+  locationValidationStatus: LocationValidationStatus | string;
   createdAt: string;
+  updatedAt?: string | null;
 }
 
 export interface CheckInDto {
   employeeId?: number;
   notes?: string;
+  latitude?: number;
+  longitude?: number;
+  deviceInfo?: string;
 }
 
 export interface CheckOutDto {
   employeeId?: number;
   notes?: string;
+  latitude?: number;
+  longitude?: number;
+  deviceInfo?: string;
+}
+
+export interface UpdateAttendanceDto {
+  arrivalTime: string;
+  departureTime?: string | null;
+  status?: AttendanceStatus | null;
+  workShiftId?: number | null;
+  notes?: string;
+  auditReason?: string;
+  recalculateMetrics: boolean;
+}
+
+export interface OfficeLocationDto {
+  id: number;
+  name: string;
+  address?: string | null;
+  latitude: number;
+  longitude: number;
+  allowedRadiusMeters: number;
+  allowedIpCidrs?: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface CreateOfficeLocationDto {
+  name: string;
+  address?: string;
+  latitude: number;
+  longitude: number;
+  allowedRadiusMeters: number;
+  allowedIpCidrs?: string;
+}
+
+export interface UpdateOfficeLocationDto extends CreateOfficeLocationDto {
+  isActive: boolean;
+}
+
+export interface AttendanceCorrectionRequestDto {
+  id: number;
+  employeeId: number;
+  employeeName: string;
+  employeeEmail: string;
+  attendanceRecordId?: number | null;
+  targetDate: string;
+  requestedArrivalTime?: string | null;
+  requestedDepartureTime?: string | null;
+  correctionType: CorrectionType | string;
+  reason: string;
+  status: RequestStatus | string;
+  approverId?: number | null;
+  approverName?: string | null;
+  approvedAt?: string | null;
+  approverNotes?: string | null;
+  createdAt: string;
+}
+
+export interface CreateAttendanceCorrectionDto {
+  targetDate: string;
+  correctionType: CorrectionType;
+  requestedArrivalTime?: string | null;
+  requestedDepartureTime?: string | null;
+  reason: string;
+}
+
+export interface AttendanceCorrectionQueryParameters {
+  page?: number;
+  pageSize?: number;
+  employeeId?: number;
+  status?: RequestStatus | '';
+  correctionType?: CorrectionType | '';
+  fromDate?: string;
+  toDate?: string;
 }
 
 export interface AttendanceQueryParameters {
@@ -324,6 +413,7 @@ export interface WorkShiftDto {
   breakStart?: string | null;
   breakEnd?: string | null;
   gracePeriodMinutes: number;
+  isOvernight: boolean;
   isDefault: boolean;
   isActive: boolean;
   createdAt: string;
@@ -337,6 +427,7 @@ export interface CreateWorkShiftDto {
   breakStart?: string | null;
   breakEnd?: string | null;
   gracePeriodMinutes: number;
+  isOvernight: boolean;
   isDefault: boolean;
 }
 
@@ -347,6 +438,7 @@ export interface UpdateWorkShiftDto {
   breakStart?: string | null;
   breakEnd?: string | null;
   gracePeriodMinutes: number;
+  isOvernight: boolean;
   isDefault: boolean;
   isActive: boolean;
 }
@@ -428,6 +520,7 @@ export interface LeaveBalanceDto {
   leaveTypeName: string;
   year: number;
   entitledDays: number;
+  carriedOverDays: number;
   usedDays: number;
   remainingDays: number;
   updatedAt: string;
@@ -450,6 +543,7 @@ export interface LeaveRequestDto {
   leaveTypeName: string;
   startDate: string;
   endDate: string;
+  session: LeaveSession | string;
   totalDays: number;
   reason: string;
   status: RequestStatus | string;
@@ -467,7 +561,22 @@ export interface CreateLeaveRequestDto {
   leaveTypeId: number;
   startDate: string;
   endDate: string;
+  session?: LeaveSession;
   reason: string;
+}
+
+export interface LeaveRolloverRequestDto {
+  targetYear?: number;
+  maxCarryOverDays?: number;
+}
+
+export interface LeaveRolloverResultDto {
+  sourceYear: number;
+  targetYear: number;
+  employeesProcessed: number;
+  balancesCreated: number;
+  balancesUpdated: number;
+  totalCarriedOverDays: number;
 }
 
 export interface ReviewRequestDto {

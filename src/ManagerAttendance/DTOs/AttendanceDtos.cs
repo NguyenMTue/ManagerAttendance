@@ -1,4 +1,5 @@
 using ManagerAttendance.Enums;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace ManagerAttendance.DTOs;
 
@@ -18,19 +19,37 @@ public class AttendanceRecordDto
     public decimal WorkingHours { get; set; }
     public decimal OvertimeHours { get; set; }
     public string? Notes { get; set; }
+    public string? CheckInIp { get; set; }
+    public double? CheckInLatitude { get; set; }
+    public double? CheckInLongitude { get; set; }
+    public string? CheckOutIp { get; set; }
+    public double? CheckOutLatitude { get; set; }
+    public double? CheckOutLongitude { get; set; }
+    public string LocationValidationStatus { get; set; } = "NotRequired";
     public DateTime CreatedAt { get; set; }
+    public DateTime? UpdatedAt { get; set; }
 }
 
 public class CheckInDto
 {
     public int? EmployeeId { get; set; }
     public string? Notes { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
+    public string? DeviceInfo { get; set; }
+    [BindNever]
+    public string? ClientIp { get; set; }
 }
 
 public class CheckOutDto
 {
     public int? EmployeeId { get; set; }
     public string? Notes { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
+    public string? DeviceInfo { get; set; }
+    [BindNever]
+    public string? ClientIp { get; set; }
 }
 
 public class CreateAttendanceDto
@@ -46,8 +65,11 @@ public class UpdateAttendanceDto
 {
     public DateTime ArrivalTime { get; set; }
     public DateTime? DepartureTime { get; set; }
-    public AttendanceStatus Status { get; set; }
+    public AttendanceStatus? Status { get; set; }
+    public int? WorkShiftId { get; set; }
     public string? Notes { get; set; }
+    public string? AuditReason { get; set; }
+    public bool RecalculateMetrics { get; set; } = true;
 }
 
 public class AttendanceQueryParameters
@@ -61,6 +83,10 @@ public class AttendanceQueryParameters
     public DateTime? ToDate { get; set; }
     public string? SortBy { get; set; }
     public string? SortOrder { get; set; }
+    [BindNever]
+    public int? ScopedManagerId { get; set; }
+    [BindNever]
+    public int? ScopedDepartmentId { get; set; }
 }
 
 public class AbsenceEvaluationResultDto

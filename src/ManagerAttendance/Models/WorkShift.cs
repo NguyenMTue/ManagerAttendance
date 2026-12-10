@@ -10,6 +10,7 @@ public class WorkShift
     public TimeOnly? BreakStart { get; set; }
     public TimeOnly? BreakEnd { get; set; }
     public int GracePeriodMinutes { get; set; } = 15;
+    public bool IsOvernight { get; set; }
     public bool IsDefault { get; set; }
     public bool IsActive { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

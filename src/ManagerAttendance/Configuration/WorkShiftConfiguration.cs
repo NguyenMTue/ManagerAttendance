@@ -23,6 +23,9 @@ public class WorkShiftConfiguration : IEntityTypeConfiguration<WorkShift>
         builder.Property(w => w.GracePeriodMinutes)
             .HasDefaultValue(15);
 
+        builder.Property(w => w.IsOvernight)
+            .HasDefaultValue(false);
+
         builder.Property(w => w.IsActive)
             .HasDefaultValue(true);
 

@@ -1,4 +1,5 @@
 using ManagerAttendance.Enums;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace ManagerAttendance.DTOs;
 
@@ -34,6 +35,7 @@ public class LeaveBalanceDto
     public string LeaveTypeName { get; set; } = string.Empty;
     public int Year { get; set; }
     public decimal EntitledDays { get; set; }
+    public decimal CarriedOverDays { get; set; }
     public decimal UsedDays { get; set; }
     public decimal RemainingDays { get; set; }
     public DateTime UpdatedAt { get; set; }
@@ -58,6 +60,7 @@ public class LeaveRequestDto
     public string LeaveTypeName { get; set; } = string.Empty;
     public DateOnly StartDate { get; set; }
     public DateOnly EndDate { get; set; }
+    public string Session { get; set; } = "FullDay";
     public decimal TotalDays { get; set; }
     public string Reason { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
@@ -76,7 +79,24 @@ public class CreateLeaveRequestDto
     public int LeaveTypeId { get; set; }
     public DateOnly StartDate { get; set; }
     public DateOnly EndDate { get; set; }
+    public LeaveSession Session { get; set; } = LeaveSession.FullDay;
     public string Reason { get; set; } = string.Empty;
+}
+
+public class LeaveRolloverRequestDto
+{
+    public int? TargetYear { get; set; }
+    public decimal MaxCarryOverDays { get; set; } = 5m;
+}
+
+public class LeaveRolloverResultDto
+{
+    public int SourceYear { get; set; }
+    public int TargetYear { get; set; }
+    public int EmployeesProcessed { get; set; }
+    public int BalancesCreated { get; set; }
+    public int BalancesUpdated { get; set; }
+    public decimal TotalCarriedOverDays { get; set; }
 }
 
 public class ReviewRequestDto
@@ -93,4 +113,8 @@ public class LeaveRequestQueryParameters
     public int? LeaveTypeId { get; set; }
     public DateOnly? FromDate { get; set; }
     public DateOnly? ToDate { get; set; }
+    [BindNever]
+    public int? ScopedManagerId { get; set; }
+    [BindNever]
+    public int? ScopedDepartmentId { get; set; }
 }

@@ -408,4 +408,29 @@ public class LeaveServiceTests
         await Should.ThrowAsync<ConflictException>(async () =>
             await svc.ApproveRequestAsync(110, approverEmployeeId: 2, isDirectorOrAdmin: false));
     }
+
+    [Test]
+    public async Task ApproveRequestAsync_WhenScopedManagerReviewsOtherDepartment_ShouldThrowForbiddenAccessException()
+    {
+        var request = new LeaveRequest
+        {
+            Id = 111,
+            EmployeeId = 20,
+            Employee = new Developer { Id = 20, DepartmentId = 5, DirectManagerId = 99 },
+            LeaveTypeId = 1,
+            TotalDays = 1m,
+            Status = RequestStatus.Pending
+        };
+
+        _leaveRepoMock.Setup(r => r.GetRequestByIdWithDetailsAsync(111, true, default)).ReturnsAsync(request);
+
+        var managerScope = AccessScope.ManagerScoped(managerEmployeeId: 2, departmentId: 1);
+
+        await Should.ThrowAsync<ForbiddenAccessException>(async () =>
+            await _leaveService.ApproveRequestAsync(
+                111,
+                approverEmployeeId: 2,
+                isDirectorOrAdmin: false,
+                approverScope: managerScope));
+    }
 }

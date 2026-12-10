@@ -292,7 +292,7 @@ public class BackgroundJobsAndReportTests
         anRow.TotalLateMinutes.ShouldBe(35);
         anRow.TotalWorkingHours.ShouldBe(15.67m);
         anRow.TotalOvertimeHours.ShouldBe(1.5m);
-        report.Rows.First(r => r.EmployeeId == 2).LeaveDays.ShouldBe(1);
+        report.Rows.First(r => r.EmployeeId == 2).LeaveDays.ShouldBe(1m);
 
         // 4. Streaming Excel (.xlsx -> ZIP header PK)
         var excelExport = await service.ExportMonthlyTimesheetExcelAsync(2026, 12);
@@ -376,7 +376,7 @@ public class BackgroundJobsAndReportTests
 
         var report = await service.GetMonthlyTimesheetAsync(2026, 5);
         report.Rows.Count.ShouldBe(1);
-        report.Rows[0].LeaveDays.ShouldBe(2);
+        report.Rows[0].LeaveDays.ShouldBe(2m);
 
         var csvExport = await service.ExportMonthlyTimesheetCsvAsync(2026, 5);
         await using (csvExport.Content)

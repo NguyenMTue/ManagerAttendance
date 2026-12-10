@@ -83,6 +83,14 @@ public class LeaveRepository : ILeaveRepository
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<LeaveBalance>> GetBalancesByYearAsync(int year, bool trackChanges = false, CancellationToken cancellationToken = default)
+    {
+        var query = _context.LeaveBalances.Where(lb => lb.Year == year);
+        return trackChanges
+            ? await query.ToListAsync(cancellationToken)
+            : await query.AsNoTracking().ToListAsync(cancellationToken);
+    }
+
     public async Task AddBalanceAsync(LeaveBalance balance, CancellationToken cancellationToken = default)
     {
         await _context.LeaveBalances.AddAsync(balance, cancellationToken);
@@ -130,6 +138,25 @@ public class LeaveRepository : ILeaveRepository
             .Include(lr => lr.ManagerApprover)
             .Include(lr => lr.DirectorApprover)
             .AsQueryable();
+
+        if (queryParams.ScopedManagerId.HasValue)
+        {
+            var scopedMgrId = queryParams.ScopedManagerId.Value;
+            if (queryParams.ScopedDepartmentId.HasValue)
+            {
+                var scopedDeptId = queryParams.ScopedDepartmentId.Value;
+                query = query.Where(lr => lr.Employee != null && (
+                    lr.EmployeeId == scopedMgrId ||
+                    lr.Employee.DirectManagerId == scopedMgrId ||
+                    lr.Employee.DepartmentId == scopedDeptId));
+            }
+            else
+            {
+                query = query.Where(lr => lr.Employee != null && (
+                    lr.EmployeeId == scopedMgrId ||
+                    lr.Employee.DirectManagerId == scopedMgrId));
+            }
+        }
 
         if (queryParams.EmployeeId.HasValue)
         {
@@ -184,6 +211,27 @@ public class LeaveRepository : ILeaveRepository
                              || lr.Status == RequestStatus.Approved)
                          && lr.StartDate <= endDate
                          && lr.EndDate >= startDate, cancellationToken);
+    }
+
+    public async Task<bool> HasOverlappingSessionRequestAsync(
+        int employeeId,
+        DateOnly startDate,
+        DateOnly endDate,
+        LeaveSession session,
+        int? excludeRequestId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.LeaveRequests.AsNoTracking()
+            .AnyAsync(lr => lr.EmployeeId == employeeId
+                         && (!excludeRequestId.HasValue || lr.Id != excludeRequestId.Value)
+                         && (lr.Status == RequestStatus.Pending
+                             || lr.Status == RequestStatus.PendingExecutive
+                             || lr.Status == RequestStatus.Approved)
+                         && lr.StartDate <= endDate
+                         && lr.EndDate >= startDate
+                         && (session == LeaveSession.FullDay
+                             || lr.Session == LeaveSession.FullDay
+                             || lr.Session == session), cancellationToken);
     }
 
     public async Task<HashSet<int>> GetApprovedLeaveEmployeeIdsForDateAsync(DateOnly date, CancellationToken cancellationToken = default)

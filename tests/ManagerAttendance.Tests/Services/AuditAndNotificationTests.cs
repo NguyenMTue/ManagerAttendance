@@ -255,4 +255,43 @@ public class AuditAndNotificationTests
 
         await Should.ThrowAsync<ForbiddenAccessException>(() => service.MarkAsReadAsync(5, "other-user"));
     }
+
+    [Test]
+    public async Task NotificationService_BroadcastEmployeeCheckInAsync_WithDepartmentId_ShouldPushToDepartmentManagementGroup()
+    {
+        var unitOfWorkMock = new Mock<IUnitOfWork>();
+        var hubContextMock = new Mock<IHubContext<NotificationHub>>();
+        var clientsMock = new Mock<IHubClients>();
+        var managementProxyMock = new Mock<IClientProxy>();
+        var deptManagementProxyMock = new Mock<IClientProxy>();
+
+        clientsMock.Setup(c => c.Group(NotificationHub.ManagementGroup)).Returns(managementProxyMock.Object);
+        clientsMock.Setup(c => c.Group(NotificationHub.DepartmentManagementGroup(4))).Returns(deptManagementProxyMock.Object);
+        hubContextMock.Setup(h => h.Clients).Returns(clientsMock.Object);
+
+        var service = new NotificationService(
+            unitOfWorkMock.Object,
+            new Mock<IMapper>().Object,
+            hubContextMock.Object,
+            new Mock<ILogger<NotificationService>>().Object);
+
+        var record = new AttendanceRecordDto
+        {
+            Id = 88,
+            EmployeeId = 15,
+            EmployeeName = "Le Thi C",
+            ArrivalTime = DateTime.UtcNow,
+            Status = "Present"
+        };
+
+        await service.BroadcastEmployeeCheckInAsync(record, directManagerUserId: null, departmentId: 4);
+
+        managementProxyMock.Verify(
+            p => p.SendCoreAsync("EmployeeCheckedIn", It.Is<object?[]>(args => args.Length == 1), default),
+            Times.Once);
+
+        deptManagementProxyMock.Verify(
+            p => p.SendCoreAsync("EmployeeCheckedIn", It.Is<object?[]>(args => args.Length == 1), default),
+            Times.Once);
+    }
 }

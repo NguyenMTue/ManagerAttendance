@@ -17,5 +17,13 @@ public class AttendanceRecord
     public decimal WorkingHours { get; set; }
     public decimal OvertimeHours { get; set; }
     public string? Notes { get; set; }
+    public string? CheckInIp { get; set; }
+    public double? CheckInLatitude { get; set; }
+    public double? CheckInLongitude { get; set; }
+    public string? CheckOutIp { get; set; }
+    public double? CheckOutLatitude { get; set; }
+    public double? CheckOutLongitude { get; set; }
+    public LocationValidationStatus LocationValidationStatus { get; set; } = LocationValidationStatus.NotRequired;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? UpdatedAt { get; set; }
 }

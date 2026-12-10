@@ -74,13 +74,21 @@ public class NotificationService : INotificationService
     public async Task BroadcastEmployeeCheckInAsync(
         AttendanceRecordDto record,
         string? directManagerUserId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? departmentId = null)
     {
         try
         {
             await _hubContext.Clients
                 .Group(NotificationHub.ManagementGroup)
                 .SendAsync("EmployeeCheckedIn", record, cancellationToken);
+
+            if (departmentId.HasValue)
+            {
+                await _hubContext.Clients
+                    .Group(NotificationHub.DepartmentManagementGroup(departmentId.Value))
+                    .SendAsync("EmployeeCheckedIn", record, cancellationToken);
+            }
         }
         catch (Exception ex)
         {

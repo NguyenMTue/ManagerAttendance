@@ -10,6 +10,7 @@ import type {
   CheckInDto,
   CheckOutDto,
   PagedResult,
+  UpdateAttendanceDto,
 } from '@/types';
 
 export function useMyAttendanceHistory(enabled = true) {
@@ -98,12 +99,30 @@ export function useAttendanceMutations() {
     },
   });
 
+  const updateAttendanceMutation = useMutation({
+    mutationFn: async ({ id, dto }: { id: number; dto: UpdateAttendanceDto }) => {
+      const res = await apiClient.put<ApiResponse<AttendanceRecordDto>>(`/attendance/${id}`, dto);
+      return res.data.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['my-attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['reports', 'dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-kpi'] });
+    },
+  });
+
   return {
     checkInMutation,
     checkOutMutation,
+    updateAttendanceMutation,
     deleteAttendanceMutation,
     evaluateAbsencesMutation,
   };
+}
+
+export function useUpdateAttendance() {
+  return useAttendanceMutations().updateAttendanceMutation;
 }
 
 export function useAttendance() {

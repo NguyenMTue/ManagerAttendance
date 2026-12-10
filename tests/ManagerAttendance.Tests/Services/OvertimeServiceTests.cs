@@ -167,4 +167,27 @@ public class OvertimeServiceTests
         await Should.ThrowAsync<ForbiddenAccessException>(async () =>
             await _overtimeService.CancelRequestAsync(20, callerEmployeeId: 99, isPrivilegedAdmin: false));
     }
+
+    [Test]
+    public async Task ApproveRequestAsync_WhenScopedManagerReviewsOtherDepartment_ShouldThrowForbiddenAccessException()
+    {
+        var request = new OvertimeRequest
+        {
+            Id = 21,
+            EmployeeId = 30,
+            Employee = new QA { Id = 30, DepartmentId = 4, DirectManagerId = 88 },
+            Status = RequestStatus.Pending
+        };
+
+        _overtimeRepoMock.Setup(r => r.GetByIdWithDetailsAsync(21, true, default)).ReturnsAsync(request);
+
+        var managerScope = AccessScope.ManagerScoped(managerEmployeeId: 2, departmentId: 1);
+
+        await Should.ThrowAsync<ForbiddenAccessException>(async () =>
+            await _overtimeService.ApproveRequestAsync(
+                21,
+                approverEmployeeId: 2,
+                isDirectorOrAdmin: false,
+                approverScope: managerScope));
+    }
 }

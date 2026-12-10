@@ -545,6 +545,37 @@ public class AuthService : IAuthService
         return (response, refreshTokenHash);
     }
 
+    public (string SessionToken, DateTime ExpiresAt) GenerateHangfireSessionToken(string userId, string email)
+    {
+        if (string.IsNullOrWhiteSpace(_jwtSettings.Secret) || Encoding.UTF8.GetByteCount(_jwtSettings.Secret) < 32)
+        {
+            throw new InvalidOperationException("JWT Secret is not configured or is shorter than 32 bytes.");
+        }
+
+        var key = Encoding.UTF8.GetBytes(_jwtSettings.Secret);
+        var expiresAt = DateTime.UtcNow.AddMinutes(30);
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, userId),
+            new(ClaimTypes.Email, email),
+            new(ClaimTypes.Role, AppRoles.Admin),
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+        };
+
+        var descriptor = new SecurityTokenDescriptor
+        {
+            Subject = new ClaimsIdentity(claims),
+            Expires = expiresAt,
+            Issuer = _jwtSettings.Issuer,
+            Audience = HangfireAdminAuthorizationFilter.HangfireAudience,
+            SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
+        };
+
+        var tokenHandler = new JwtSecurityTokenHandler();
+        var token = tokenHandler.WriteToken(tokenHandler.CreateToken(descriptor));
+        return (token, expiresAt);
+    }
+
     public static string GenerateRawRefreshToken()
     {
         return Convert.ToBase64String(RandomNumberGenerator.GetBytes(64))

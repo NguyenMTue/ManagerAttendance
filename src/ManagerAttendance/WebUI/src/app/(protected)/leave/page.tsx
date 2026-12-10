@@ -32,7 +32,7 @@ import { Pagination } from '@/components/ui/Pagination';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingState } from '@/components/ui/LoadingState';
-import type { LeaveRequestDto, RequestStatus } from '@/types';
+import type { LeaveRequestDto, LeaveSession, RequestStatus } from '@/types';
 
 export default function LeavePage() {
   const { user } = useAuth();
@@ -41,12 +41,16 @@ export default function LeavePage() {
   const isAdminHr = isAdminOrHR(user?.role);
   const isExecutive = isExecutiveRole(user?.role);
   const currentYear = new Date().getFullYear();
+  const [todayVn] = useState(() =>
+    new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' })
+  );
 
   const [activeTab, setActiveTab] = useState<'my' | 'approvals' | 'config'>('my');
 
   // Create Leave Request Modal
   const [createOpen, setCreateOpen] = useState(false);
   const [leaveTypeId, setLeaveTypeId] = useState('');
+  const [session, setSession] = useState<LeaveSession>('FullDay');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
@@ -78,6 +82,8 @@ export default function LeavePage() {
   const [balTypeId, setBalTypeId] = useState('');
   const [balYear, setBalYear] = useState(currentYear);
   const [balDays, setBalDays] = useState(12);
+  const [rolloverTargetYear, setRolloverTargetYear] = useState(currentYear);
+  const [maxCarryOverDays, setMaxCarryOverDays] = useState(5);
 
   const leaveTypesQuery = useLeaveTypes(false, true);
   const myBalancesQuery = useMyLeaveBalances(currentYear, Boolean(user?.employeeId));
@@ -100,6 +106,7 @@ export default function LeavePage() {
     rejectLeaveRequestMutation,
     createLeaveTypeMutation,
     upsertLeaveBalanceMutation,
+    rolloverLeaveBalancesMutation,
   } = useLeaveMutations();
 
   const leaveTypes = leaveTypesQuery.data ?? [];
@@ -107,10 +114,18 @@ export default function LeavePage() {
   const openCreateModal = () => {
     setLeaveTypeId(leaveTypes[0]?.id ? String(leaveTypes[0].id) : '');
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+    setSession('FullDay');
     setStartDate(today);
     setEndDate(today);
     setReason('');
     setCreateOpen(true);
+  };
+
+  const handleSessionChange = (nextSession: LeaveSession) => {
+    setSession(nextSession);
+    if (nextSession !== 'FullDay' && startDate) {
+      setEndDate(startDate);
+    }
   };
 
   const handleCreateRequest = async (e: React.FormEvent) => {
@@ -119,7 +134,8 @@ export default function LeavePage() {
       await createLeaveRequestMutation.mutateAsync({
         leaveTypeId: Number(leaveTypeId),
         startDate,
-        endDate,
+        endDate: session !== 'FullDay' ? startDate : endDate,
+        session,
         reason: reason.trim(),
       });
       toast.success('Đã gửi đơn nghỉ phép', 'Đơn của bạn đang chờ cấp quản lý phê duyệt.');
@@ -203,6 +219,22 @@ export default function LeavePage() {
       toast.success('Đã cập nhật quỹ phép năm');
     } catch (err) {
       toast.error('Cập nhật quỹ phép thất bại', getErrorMessage(err));
+    }
+  };
+
+  const handleRolloverBalances = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await rolloverLeaveBalancesMutation.mutateAsync({
+        targetYear: Number(rolloverTargetYear),
+        maxCarryOverDays: Number(maxCarryOverDays),
+      });
+      toast.success(
+        `Đã cộng dồn phép năm ${res.targetYear}`,
+        `Xử lý ${res.employeesProcessed} nhân viên • Tạo mới ${res.balancesCreated} • Cập nhật ${res.balancesUpdated} • Cộng dồn ${res.totalCarriedOverDays} ngày.`
+      );
+    } catch (err) {
+      toast.error('Cộng dồn phép năm thất bại', getErrorMessage(err));
     }
   };
 
@@ -292,7 +324,8 @@ export default function LeavePage() {
                 </div>
               ) : (
                 (myBalancesQuery.data ?? []).map((bal) => {
-                  const pct = bal.entitledDays > 0 ? Math.min(100, (bal.usedDays / bal.entitledDays) * 100) : 0;
+                  const totalQuota = bal.entitledDays + (bal.carriedOverDays || 0);
+                  const pct = totalQuota > 0 ? Math.min(100, (bal.usedDays / totalQuota) * 100) : 0;
                   return (
                     <div
                       key={bal.id}
@@ -307,7 +340,7 @@ export default function LeavePage() {
                         </div>
                         <div className="text-right tabular-nums">
                           <div className="text-2xl font-extrabold text-blue-600">{bal.remainingDays}</div>
-                          <div className="text-[11px] text-slate-500">còn lại / {bal.entitledDays} ngày</div>
+                          <div className="text-[11px] text-slate-500">còn lại / {totalQuota} ngày</div>
                         </div>
                       </div>
                       <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
@@ -316,7 +349,12 @@ export default function LeavePage() {
                           style={{ width: `${Math.max(0, 100 - pct)}%` }}
                         />
                       </div>
-                      <div className="text-xs text-slate-500 tabular-nums">Đã sử dụng: {bal.usedDays} ngày</div>
+                      <div className="flex items-center justify-between text-xs text-slate-500 tabular-nums">
+                        <span>Đã sử dụng: {bal.usedDays} ngày</span>
+                        {bal.carriedOverDays > 0 && (
+                          <span className="text-indigo-700 font-semibold">+{bal.carriedOverDays} chuyển sang</span>
+                        )}
+                      </div>
                     </div>
                   );
                 })
@@ -357,7 +395,10 @@ export default function LeavePage() {
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {(myRequestsQuery.data ?? []).map((req) => {
-                        const canCancel = req.status === 'Pending' || req.status === 'PendingExecutive';
+                        const canCancel =
+                          req.status === 'Pending' ||
+                          req.status === 'PendingExecutive' ||
+                          (req.status === 'Approved' && (isAdminHr || req.startDate > todayVn));
                         return (
                           <tr key={req.id} className="hover:bg-slate-50/80 transition-colors">
                             <td className="px-5 py-3.5 font-semibold text-slate-900">
@@ -366,8 +407,11 @@ export default function LeavePage() {
                             <td className="px-5 py-3.5 font-mono text-xs tabular-nums whitespace-nowrap">
                               {req.startDate} → {req.endDate}
                             </td>
-                            <td className="px-5 py-3.5 font-bold text-slate-900 tabular-nums">
-                              {req.totalDays} ngày
+                            <td className="px-5 py-3.5 font-bold text-slate-900 tabular-nums space-y-1">
+                              <div>{req.totalDays} ngày</div>
+                              {req.session && req.session !== 'FullDay' && (
+                                <StatusBadge status={req.session} />
+                              )}
                             </td>
                             <td className="px-5 py-3.5 text-xs max-w-xs truncate">{req.reason}</td>
                             <td className="px-5 py-3.5">
@@ -475,8 +519,13 @@ export default function LeavePage() {
                             <td className="px-5 py-3.5 font-mono text-xs tabular-nums whitespace-nowrap">
                               {req.startDate} → {req.endDate}
                             </td>
-                            <td className="px-5 py-3.5 tabular-nums whitespace-nowrap">
+                            <td className="px-5 py-3.5 tabular-nums whitespace-nowrap space-y-1">
                               <span className="font-bold text-slate-900">{req.totalDays} ngày</span>
+                              {req.session && req.session !== 'FullDay' && (
+                                <div>
+                                  <StatusBadge status={req.session} />
+                                </div>
+                              )}
                               {req.totalDays > 3 && (
                                 <span className="block text-[11px] text-indigo-700 font-semibold">
                                   Cần duyệt 2 cấp
@@ -511,6 +560,14 @@ export default function LeavePage() {
                                     <XCircle className="w-3.5 h-3.5" /> Từ chối
                                   </button>
                                 </>
+                              ) : isAdminHr && req.status === 'Approved' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setCancellingRequest(req)}
+                                  className="px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Ban className="w-3.5 h-3.5" /> Hủy & Hoàn phép
+                                </button>
                               ) : (
                                 <span className="text-xs text-slate-400">
                                   {req.status === 'PendingExecutive' && !isExecutive
@@ -649,6 +706,50 @@ export default function LeavePage() {
               </button>
             </form>
           </div>
+
+          {/* Annual Leave Rollover Card */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-4 lg:col-span-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">Cộng Dồn Phép Năm (Annual Rollover)</h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Khởi tạo quỹ phép năm mới cho nhân viên đang hoạt động và kết chuyển tối đa số ngày phép năm (ANNUAL) còn dư từ năm trước.
+              </p>
+            </div>
+            <form onSubmit={handleRolloverBalances} className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Năm đích *</label>
+                <input
+                  type="number"
+                  min={2000}
+                  max={2100}
+                  required
+                  value={rolloverTargetYear}
+                  onChange={(e) => setRolloverTargetYear(Number(e.target.value))}
+                  className="w-full p-2.5 border border-slate-300 rounded-xl text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Cộng dồn tối đa (ngày)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  step="0.5"
+                  required
+                  value={maxCarryOverDays}
+                  onChange={(e) => setMaxCarryOverDays(Number(e.target.value))}
+                  className="w-full p-2.5 border border-slate-300 rounded-xl text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={rolloverLeaveBalancesMutation.isPending}
+                className="py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl cursor-pointer disabled:opacity-50"
+              >
+                {rolloverLeaveBalancesMutation.isPending ? 'Đang kết chuyển...' : 'Chạy cộng dồn phép năm'}
+              </button>
+            </form>
+          </div>
         </div>
       )}
 
@@ -677,6 +778,23 @@ export default function LeavePage() {
               ))}
             </select>
           </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Buổi nghỉ *</label>
+            <select
+              value={session}
+              onChange={(e) => handleSessionChange(e.target.value as LeaveSession)}
+              className="w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-white"
+            >
+              <option value="FullDay">Cả ngày (1.0 ngày/ngày làm việc)</option>
+              <option value="Morning">Buổi sáng (0.5 ngày)</option>
+              <option value="Afternoon">Buổi chiều (0.5 ngày)</option>
+            </select>
+            {session !== 'FullDay' && (
+              <p className="text-[11px] text-sky-700 mt-1">
+                Đơn nghỉ nửa ngày áp dụng trong cùng một ngày (0.5 ngày công).
+              </p>
+            )}
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Từ ngày *</label>
@@ -684,7 +802,13 @@ export default function LeavePage() {
                 type="date"
                 required
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setStartDate(val);
+                  if (session !== 'FullDay') {
+                    setEndDate(val);
+                  }
+                }}
                 className="w-full p-2.5 border border-slate-300 rounded-xl text-sm"
               />
             </div>
@@ -693,9 +817,10 @@ export default function LeavePage() {
               <input
                 type="date"
                 required
-                value={endDate}
+                disabled={session !== 'FullDay'}
+                value={session !== 'FullDay' ? startDate : endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                className="w-full p-2.5 border border-slate-300 rounded-xl text-sm"
+                className="w-full p-2.5 border border-slate-300 rounded-xl text-sm disabled:bg-slate-100"
               />
             </div>
           </div>
@@ -876,7 +1001,9 @@ export default function LeavePage() {
         title="Xác nhận hủy đơn nghỉ phép"
         description={
           cancellingRequest
-            ? `Bạn có chắc chắn muốn hủy đơn nghỉ phép #${cancellingRequest.id} (${cancellingRequest.startDate} → ${cancellingRequest.endDate})?`
+            ? cancellingRequest.status === 'Approved'
+              ? `Đơn #${cancellingRequest.id} (${cancellingRequest.startDate} → ${cancellingRequest.endDate}) đã được duyệt. Khi hủy, hệ thống sẽ hoàn lại ${cancellingRequest.totalDays} ngày phép vào quỹ phép.`
+              : `Bạn có chắc chắn muốn hủy đơn nghỉ phép #${cancellingRequest.id} (${cancellingRequest.startDate} → ${cancellingRequest.endDate})?`
             : ''
         }
         confirmLabel="Hủy đơn"

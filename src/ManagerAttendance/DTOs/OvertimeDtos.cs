@@ -1,4 +1,5 @@
 using ManagerAttendance.Enums;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace ManagerAttendance.DTOs;
 
@@ -38,4 +39,8 @@ public class OvertimeQueryParameters
     public RequestStatus? Status { get; set; }
     public DateOnly? FromDate { get; set; }
     public DateOnly? ToDate { get; set; }
+    [BindNever]
+    public int? ScopedManagerId { get; set; }
+    [BindNever]
+    public int? ScopedDepartmentId { get; set; }
 }
