@@ -386,7 +386,11 @@ public class EmployeeService : IEmployeeService
         });
     }
 
-    public async Task<ExcelImportResultDto> ImportEmployeesFromExcelAsync(Stream excelStream, bool isDryRun, CancellationToken cancellationToken = default)
+    public async Task<ExcelImportResultDto> ImportEmployeesFromExcelAsync(
+        Stream excelStream,
+        bool isDryRun,
+        CancellationToken cancellationToken = default,
+        AccessScope? callerScope = null)
     {
         System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
@@ -394,6 +398,20 @@ public class EmployeeService : IEmployeeService
         {
             IsDryRun = isDryRun
         };
+
+        Employee? scopedManagerEmployee = null;
+        Department? scopedDepartmentEntity = null;
+        if (callerScope is { IsManagerScoped: true })
+        {
+            if (callerScope.CallerEmployeeId.HasValue)
+            {
+                scopedManagerEmployee = await _unitOfWork.Employees.GetByIdAsync(callerScope.CallerEmployeeId.Value, cancellationToken);
+            }
+            if (callerScope.DepartmentId.HasValue)
+            {
+                scopedDepartmentEntity = await _unitOfWork.Departments.GetByIdAsync(callerScope.DepartmentId.Value, cancellationToken);
+            }
+        }
 
         var existingEmployees = await _unitOfWork.Employees.GetAllAsync(cancellationToken: cancellationToken);
         var existingEmailsInDb = existingEmployees.Select(e => e.Email.ToLowerInvariant()).ToHashSet();
@@ -509,6 +527,27 @@ public class EmployeeService : IEmployeeService
             {
                 rowErrors.Add(new ExcelRowErrorDto { RowIndex = rowIndex, FieldName = "Department", ErrorMessage = $"Phòng ban '{deptStr}' không hợp lệ.", RawData = deptStr ?? string.Empty });
             }
+            else if (callerScope is { IsManagerScoped: true })
+            {
+                var allowedDepartmentType = ResolveDepartmentTypeForManager(scopedManagerEmployee, scopedDepartmentEntity);
+                if (string.IsNullOrWhiteSpace(deptStr))
+                {
+                    if (allowedDepartmentType.HasValue)
+                    {
+                        dept = allowedDepartmentType.Value;
+                    }
+                }
+                else if (allowedDepartmentType.HasValue && dept != allowedDepartmentType.Value)
+                {
+                    rowErrors.Add(new ExcelRowErrorDto
+                    {
+                        RowIndex = rowIndex,
+                        FieldName = "Department",
+                        ErrorMessage = "Bạn chỉ có quyền import nhân viên thuộc phòng ban mình quản lý.",
+                        RawData = deptStr
+                    });
+                }
+            }
 
             rowValues.TryGetValue("Band", out var bandStr);
             if (!TryParseBand(bandStr, out BandType band))
@@ -604,6 +643,12 @@ public class EmployeeService : IEmployeeService
                     RawData = empType ?? string.Empty
                 });
                 continue;
+            }
+
+            if (callerScope is { IsManagerScoped: true })
+            {
+                entity.DepartmentId = callerScope.DepartmentId;
+                entity.DirectManagerId = callerScope.CallerEmployeeId;
             }
 
             validEntities.Add((entity, password!, roleName));
@@ -736,5 +781,27 @@ public class EmployeeService : IEmployeeService
         if (lower.Contains("gen") || lower == "4") { mgrType = ManagerType.General; return true; }
 
         return false;
+    }
+
+    private static DepartmentType? ResolveDepartmentTypeForManager(Employee? managerEmployee, Department? departmentEntity)
+    {
+        if (departmentEntity != null && !string.IsNullOrWhiteSpace(departmentEntity.Code))
+        {
+            var code = departmentEntity.Code.Trim().ToUpperInvariant();
+            return code switch
+            {
+                "IT" => DepartmentType.IT,
+                "DEV" or "DEVELOPMENT" => DepartmentType.Development,
+                "QA" => DepartmentType.QA,
+                "HR" => DepartmentType.HR,
+                "MGMT" or "MANAGEMENT" => DepartmentType.Management,
+                "FIN" or "FINANCE" => DepartmentType.Finance,
+                "SALES" => DepartmentType.Sales,
+                "MKT" or "MARKETING" => DepartmentType.Marketing,
+                _ => managerEmployee?.Department
+            };
+        }
+
+        return managerEmployee?.Department;
     }
 }

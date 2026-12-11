@@ -15,5 +15,5 @@ public interface IEmployeeService
     Task<bool> PromoteEmployeeAsync(int id, PromoteEmployeeDto dto);
     Task<bool> UpdateEmployeeStatusAsync(int id, UpdateEmployeeStatusDto dto);
     Task<bool> DeleteEmployeeAsync(int id);
-    Task<ExcelImportResultDto> ImportEmployeesFromExcelAsync(Stream excelStream, bool isDryRun, CancellationToken cancellationToken = default);
+    Task<ExcelImportResultDto> ImportEmployeesFromExcelAsync(Stream excelStream, bool isDryRun, CancellationToken cancellationToken = default, AccessScope? callerScope = null);
 }

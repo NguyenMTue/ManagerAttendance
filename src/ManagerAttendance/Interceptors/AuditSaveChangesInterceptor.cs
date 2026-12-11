@@ -279,7 +279,9 @@ public class AuditSaveChangesInterceptor : SaveChangesInterceptor
             or LeaveBalance
             or LeaveRequest
             or OvertimeRequest
-            or Holiday;
+            or Holiday
+            or AttendanceCorrectionRequest
+            or OfficeLocation;
     }
 
     private static (string? Action, Dictionary<string, object?> OldValues, Dictionary<string, object?> NewValues) ExtractAuditDiff(EntityEntry entry)
@@ -336,7 +338,7 @@ public class AuditSaveChangesInterceptor : SaveChangesInterceptor
                 oldValues[prop.Metadata.Name] = prop.OriginalValue;
                 newValues[prop.Metadata.Name] = prop.CurrentValue;
 
-                if (prop.Metadata.Name == "Status" && entry.Entity is LeaveRequest or OvertimeRequest)
+                if (prop.Metadata.Name == "Status" && entry.Entity is LeaveRequest or OvertimeRequest or AttendanceCorrectionRequest)
                 {
                     resolvedWorkflowAction = prop.CurrentValue switch
                     {

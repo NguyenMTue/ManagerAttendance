@@ -35,6 +35,25 @@ public class EmployeeRepository : GenericRepository<Employee>, IEmployeeReposito
             .Include(e => e.DirectManager)
             .AsQueryable();
 
+        if (queryParams.ScopedManagerId.HasValue)
+        {
+            var scopedMgrId = queryParams.ScopedManagerId.Value;
+            if (queryParams.ScopedDepartmentId.HasValue)
+            {
+                var scopedDeptId = queryParams.ScopedDepartmentId.Value;
+                query = query.Where(e =>
+                    e.Id == scopedMgrId ||
+                    e.DirectManagerId == scopedMgrId ||
+                    e.DepartmentId == scopedDeptId);
+            }
+            else
+            {
+                query = query.Where(e =>
+                    e.Id == scopedMgrId ||
+                    e.DirectManagerId == scopedMgrId);
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(queryParams.Search))
         {
             var search = queryParams.Search.Trim().ToLower();

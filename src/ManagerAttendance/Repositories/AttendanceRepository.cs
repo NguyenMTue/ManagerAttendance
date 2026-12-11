@@ -40,13 +40,50 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
             : await query.AsNoTracking().ToListAsync(cancellationToken);
     }
 
+    public async Task<AttendanceRecord?> GetByIdWithDetailsAsync(int id, bool trackChanges = false, CancellationToken cancellationToken = default)
+    {
+        var query = _dbSet
+            .Include(a => a.Employee)
+            .Include(a => a.WorkShift)
+            .Where(a => a.Id == id);
+
+        return trackChanges
+            ? await query.FirstOrDefaultAsync(cancellationToken)
+            : await query.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+    }
+
     public async Task<AttendanceRecord?> GetTodayAttendanceByEmployeeIdAsync(int employeeId, bool trackChanges = true, CancellationToken cancellationToken = default)
     {
         var todayStartUtc = TimeZoneHelper.GetTodayStartUtcInVietnam();
         var todayEndUtc = todayStartUtc.AddDays(1);
         var query = _dbSet
+            .Include(a => a.Employee)
             .Include(a => a.WorkShift)
             .Where(a => a.EmployeeId == employeeId && a.ArrivalTime >= todayStartUtc && a.ArrivalTime < todayEndUtc);
+
+        return trackChanges
+            ? await query.FirstOrDefaultAsync(cancellationToken)
+            : await query.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<AttendanceRecord?> GetOpenOvernightAttendanceForEmployeeAsync(int employeeId, DateTime referenceUtc, bool trackChanges = true, CancellationToken cancellationToken = default)
+    {
+        var refUtc = TimeZoneHelper.EnsureUtc(referenceUtc);
+        var vnRef = TimeZoneHelper.GetVietnamTime(refUtc);
+        var (todayStartUtc, _) = TimeZoneHelper.GetDayRangeUtcInVietnam(vnRef);
+        var windowStartUtc = refUtc.AddHours(-20);
+
+        var query = _dbSet
+            .Include(a => a.Employee)
+            .Include(a => a.WorkShift)
+            .Where(a => a.EmployeeId == employeeId
+                        && a.DepartureTime == null
+                        && a.Status != AttendanceStatus.Absent
+                        && a.WorkShift != null
+                        && a.WorkShift.IsOvernight
+                        && a.ArrivalTime >= windowStartUtc
+                        && a.ArrivalTime < todayStartUtc)
+            .OrderByDescending(a => a.ArrivalTime);
 
         return trackChanges
             ? await query.FirstOrDefaultAsync(cancellationToken)
@@ -82,6 +119,25 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
             .Include(a => a.Employee)
             .Include(a => a.WorkShift)
             .AsQueryable();
+
+        if (queryParams.ScopedManagerId.HasValue)
+        {
+            var scopedMgrId = queryParams.ScopedManagerId.Value;
+            if (queryParams.ScopedDepartmentId.HasValue)
+            {
+                var scopedDeptId = queryParams.ScopedDepartmentId.Value;
+                query = query.Where(a => a.Employee != null && (
+                    a.EmployeeId == scopedMgrId ||
+                    a.Employee.DirectManagerId == scopedMgrId ||
+                    a.Employee.DepartmentId == scopedDeptId));
+            }
+            else
+            {
+                query = query.Where(a => a.Employee != null && (
+                    a.EmployeeId == scopedMgrId ||
+                    a.Employee.DirectManagerId == scopedMgrId));
+            }
+        }
 
         if (queryParams.EmployeeId.HasValue)
         {
@@ -163,6 +219,7 @@ public class AttendanceRepository : GenericRepository<AttendanceRecord>, IAttend
         var (startUtc, endUtc) = TimeZoneHelper.GetDayRangeUtcInVietnam(date.ToDateTime(TimeOnly.MinValue));
         return await _dbSet.AsNoTracking()
             .Include(a => a.Employee)
+            .Include(a => a.WorkShift)
             .Where(a => a.ArrivalTime >= startUtc
                         && a.ArrivalTime < endUtc
                         && a.DepartureTime == null

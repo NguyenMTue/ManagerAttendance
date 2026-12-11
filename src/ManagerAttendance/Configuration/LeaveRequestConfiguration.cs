@@ -1,3 +1,4 @@
+using ManagerAttendance.Enums;
 using ManagerAttendance.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -14,6 +15,9 @@ public class LeaveRequestConfiguration : IEntityTypeConfiguration<LeaveRequest>
 
         builder.Property(lr => lr.TotalDays)
             .HasPrecision(5, 2);
+
+        builder.Property(lr => lr.Session)
+            .HasDefaultValue(LeaveSession.FullDay);
 
         builder.Property(lr => lr.Reason)
             .IsRequired()

@@ -29,6 +29,18 @@ public class OvertimeController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<PagedResult<OvertimeRequestDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAll([FromQuery] OvertimeQueryParameters queryParams, CancellationToken cancellationToken)
     {
+        if (User.IsScopedManager())
+        {
+            var scope = await User.ResolveAccessScopeAsync(_unitOfWork, cancellationToken);
+            if (!scope.IsManagerScoped)
+            {
+                return Forbid();
+            }
+
+            queryParams.ScopedManagerId = scope.CallerEmployeeId;
+            queryParams.ScopedDepartmentId = scope.DepartmentId;
+        }
+
         var result = await _overtimeService.GetPagedRequestsAsync(queryParams, cancellationToken);
         return Ok(ApiResponse<PagedResult<OvertimeRequestDto>>.Ok(result, "Overtime requests retrieved successfully."));
     }
@@ -62,13 +74,9 @@ public class OvertimeController : ControllerBase
             return NotFound(ApiResponse<object>.Fail($"OvertimeRequest with Id {id} not found."));
         }
 
-        if (!User.IsPrivilegedViewer())
+        if (!await User.CanAccessTargetEmployeeAsync(_unitOfWork, request.EmployeeId, cancellationToken))
         {
-            var currentEmpId = await User.ResolveEmployeeIdAsync(_unitOfWork, cancellationToken);
-            if (!currentEmpId.HasValue || currentEmpId.Value != request.EmployeeId)
-            {
-                return Forbid();
-            }
+            return Forbid();
         }
 
         return Ok(ApiResponse<OvertimeRequestDto>.Ok(request, "Overtime request retrieved successfully."));
@@ -106,8 +114,18 @@ public class OvertimeController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail("Không tìm thấy hồ sơ nhân viên của người phê duyệt."));
         }
 
+        AccessScope? approverScope = null;
+        if (User.IsScopedManager())
+        {
+            approverScope = await User.ResolveAccessScopeAsync(_unitOfWork, cancellationToken);
+            if (!approverScope.IsManagerScoped)
+            {
+                return Forbid();
+            }
+        }
+
         var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || isAdmin;
-        var updated = await _overtimeService.ApproveRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken);
+        var updated = await _overtimeService.ApproveRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken, approverScope);
         return Ok(ApiResponse<OvertimeRequestDto>.Ok(updated, "Overtime request approved."));
     }
 
@@ -127,8 +145,18 @@ public class OvertimeController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail("Không tìm thấy hồ sơ nhân viên của người phê duyệt."));
         }
 
+        AccessScope? approverScope = null;
+        if (User.IsScopedManager())
+        {
+            approverScope = await User.ResolveAccessScopeAsync(_unitOfWork, cancellationToken);
+            if (!approverScope.IsManagerScoped)
+            {
+                return Forbid();
+            }
+        }
+
         var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || isAdmin;
-        var updated = await _overtimeService.RejectRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken);
+        var updated = await _overtimeService.RejectRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken, approverScope);
         return Ok(ApiResponse<OvertimeRequestDto>.Ok(updated, "Overtime request rejected."));
     }
 

@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import axios from 'axios';
 import {
+  Activity,
   Briefcase,
   Building2,
   CalendarCheck,
@@ -12,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  ExternalLink,
   FileBarChart2,
   FileSpreadsheet,
   LayoutDashboard,
@@ -23,7 +26,15 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
-import { isCanManageEmployeesRole, isExecutiveRole, isManagementRole } from '@/lib/auth-storage';
+import { useToast } from '@/providers/ToastProvider';
+import {
+  getErrorMessage,
+  getHubBaseUrl,
+  isAdminRole,
+  isCanManageEmployeesRole,
+  isExecutiveRole,
+  isManagementRole,
+} from '@/lib/auth-storage';
 
 interface NavItem {
   name: string;
@@ -53,11 +64,23 @@ export default function Sidebar({
 }: SidebarProps) {
   const pathname = usePathname();
   const { user } = useAuth();
+  const toast = useToast();
   const role = user?.role;
 
   const isManagement = isManagementRole(role);
   const canManageEmployees = isCanManageEmployeesRole(role);
   const isExecutive = isExecutiveRole(role);
+  const isAdmin = isAdminRole(role);
+
+  const handleOpenHangfire = async () => {
+    try {
+      await axios.post('/api/session/hangfire', {}, { withCredentials: true });
+      const hangfireUrl = `${getHubBaseUrl()}/hangfire`;
+      window.open(hangfireUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      toast.error('Không thể mở Hangfire Dashboard', getErrorMessage(err));
+    }
+  };
 
   const navGroups: NavGroup[] = [
     {
@@ -135,6 +158,28 @@ export default function Sidebar({
                   </Link>
                 );
               })}
+
+              {group.title === 'Hệ thống & Tài khoản' && isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isMobileDrawer) onCloseMobile();
+                    void handleOpenHangfire();
+                  }}
+                  title={collapsed && !isMobileDrawer ? 'Hangfire Jobs' : undefined}
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium text-sm transition-all duration-150 text-slate-300 hover:bg-slate-800/90 hover:text-white cursor-pointer w-full text-left ${
+                    collapsed && !isMobileDrawer ? 'justify-center px-2' : ''
+                  }`}
+                >
+                  <Activity className="w-5 h-5 shrink-0" aria-hidden="true" />
+                  {(!collapsed || isMobileDrawer) && (
+                    <span className="flex-1 flex items-center justify-between gap-2 truncate">
+                      <span>Hangfire Jobs</span>
+                      <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                    </span>
+                  )}
+                </button>
+              )}
             </nav>
           </div>
         );

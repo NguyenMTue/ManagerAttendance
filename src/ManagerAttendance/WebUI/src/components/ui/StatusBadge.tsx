@@ -29,6 +29,21 @@ const STATUS_MAP: Record<string, { label: string; style: string }> = {
   Reject: { label: 'Từ chối', style: 'bg-orange-100 text-orange-800 border-orange-200' },
   Cancel: { label: 'Hủy bỏ', style: 'bg-slate-100 text-slate-700 border-slate-200' },
   Delete: { label: 'Xóa', style: 'bg-rose-100 text-rose-800 border-rose-200' },
+
+  Verified: { label: 'Hợp lệ (GPS/IP)', style: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+  OutsideGeofence: { label: 'Ngoài vùng GPS', style: 'bg-rose-100 text-rose-800 border-rose-200' },
+  UntrustedIp: { label: 'IP ngoài văn phòng', style: 'bg-amber-100 text-amber-800 border-amber-200' },
+  NotProvided: { label: 'Thiếu tọa độ GPS', style: 'bg-orange-100 text-orange-800 border-orange-200' },
+  NotRequired: { label: 'Không kiểm tra', style: 'bg-slate-100 text-slate-600 border-slate-200' },
+
+  ForgotCheckIn: { label: 'Quên Check-In', style: 'bg-amber-100 text-amber-800 border-amber-200' },
+  ForgotCheckOut: { label: 'Quên Check-Out', style: 'bg-orange-100 text-orange-800 border-orange-200' },
+  WrongTime: { label: 'Sai giờ công', style: 'bg-sky-100 text-sky-800 border-sky-200' },
+  MissingRecord: { label: 'Bổ sung công thiếu', style: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
+
+  FullDay: { label: 'Cả ngày', style: 'bg-slate-100 text-slate-700 border-slate-200' },
+  Morning: { label: 'Buổi sáng (0.5)', style: 'bg-sky-100 text-sky-800 border-sky-200' },
+  Afternoon: { label: 'Buổi chiều (0.5)', style: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
 };
 
 export function StatusBadge({ status, className = '' }: StatusBadgeProps) {

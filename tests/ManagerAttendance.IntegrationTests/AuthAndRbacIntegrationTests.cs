@@ -135,4 +135,57 @@ public class AuthAndRbacIntegrationTests
         var adminAuditRes = await adminClient.GetAsync("/api/audit-logs");
         adminAuditRes.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
+
+    [Test]
+    public async Task ManagerScope_ShouldRestrictManagerToOwnDepartmentAndDenyCrossDepartmentAccess()
+    {
+        var (managerClient, _) = await IntegrationTestFixture.CreateAuthenticatedClientAsync("manager.it@attendance.com", "Manager123!");
+        using var _ = managerClient;
+
+        int hrEmployeeId;
+        int hrDepartmentId;
+        using (var scope = IntegrationTestFixture.Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var hrEmp = await db.Employees.AsNoTracking().FirstAsync(e => e.Email == "hr@attendance.com");
+            hrEmployeeId = hrEmp.Id;
+            hrDepartmentId = hrEmp.DepartmentId!.Value;
+        }
+
+        // Manager IT listing employees only gets IT/direct subordinates, never HR staff
+        var listRes = await managerClient.GetAsync("/api/employee?page=1&pageSize=100");
+        listRes.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var listPayload = await listRes.Content.ReadFromJsonAsync<ApiResponse<PagedResult<EmployeeDto>>>(IntegrationTestFixture.JsonOptions);
+        listPayload.ShouldNotBeNull();
+        listPayload.Data.ShouldNotBeNull();
+        listPayload.Data.Items.ShouldNotContain(e => e.Id == hrEmployeeId);
+
+        // Cross-department profile, attendance, and report access -> 403 Forbidden
+        var hrProfileRes = await managerClient.GetAsync($"/api/employee/{hrEmployeeId}");
+        hrProfileRes.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        var hrAttendanceRes = await managerClient.GetAsync($"/api/attendance/employee/{hrEmployeeId}");
+        hrAttendanceRes.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        var hrReportRes = await managerClient.GetAsync($"/api/reports/monthly-timesheet?departmentId={hrDepartmentId}");
+        hrReportRes.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    [Test]
+    public async Task HangfireSession_AdminReceivesCookieWhileEmployeeIsForbidden()
+    {
+        var (empClient, _) = await IntegrationTestFixture.CreateAuthenticatedClientAsync("dev.backend@attendance.com", "Employee123!");
+        using var _ = empClient;
+
+        var empHangfireRes = await empClient.PostAsync("/api/auth/hangfire-session", null);
+        empHangfireRes.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        var (adminClient, _) = await IntegrationTestFixture.CreateAuthenticatedClientAsync("admin@attendance.com", "Admin123!");
+        using var __ = adminClient;
+
+        var adminHangfireRes = await adminClient.PostAsync("/api/auth/hangfire-session", null);
+        adminHangfireRes.StatusCode.ShouldBe(HttpStatusCode.OK);
+        adminHangfireRes.Headers.TryGetValues("Set-Cookie", out var setCookies).ShouldBeTrue();
+        setCookies!.Any(c => c.Contains("ma_hangfire_session=")).ShouldBeTrue();
+    }
 }

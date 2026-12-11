@@ -17,7 +17,8 @@ public interface INotificationService
     Task BroadcastEmployeeCheckInAsync(
         AttendanceRecordDto record,
         string? directManagerUserId = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? departmentId = null);
 
     Task<PagedResult<NotificationDto>> GetMyNotificationsAsync(
         string userId,

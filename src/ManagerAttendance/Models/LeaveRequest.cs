@@ -11,6 +11,7 @@ public class LeaveRequest
     public LeaveType? LeaveType { get; set; }
     public DateOnly StartDate { get; set; }
     public DateOnly EndDate { get; set; }
+    public LeaveSession Session { get; set; } = LeaveSession.FullDay;
     public decimal TotalDays { get; set; }
     public string Reason { get; set; } = string.Empty;
     public RequestStatus Status { get; set; } = RequestStatus.Pending;

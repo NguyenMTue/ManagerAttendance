@@ -66,13 +66,9 @@ public class LeaveController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<LeaveBalanceDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetBalancesByEmployee(int employeeId, [FromQuery] int? year, CancellationToken cancellationToken)
     {
-        if (!User.IsPrivilegedViewer())
+        if (!await User.CanAccessTargetEmployeeAsync(_unitOfWork, employeeId, cancellationToken))
         {
-            var currentEmpId = await User.ResolveEmployeeIdAsync(_unitOfWork, cancellationToken);
-            if (!currentEmpId.HasValue || currentEmpId.Value != employeeId)
-            {
-                return Forbid();
-            }
+            return Forbid();
         }
 
         var targetYear = year ?? TimeZoneHelper.CurrentVietnamTime.Year;
@@ -96,6 +92,18 @@ public class LeaveController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<PagedResult<LeaveRequestDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAllRequests([FromQuery] LeaveRequestQueryParameters queryParams, CancellationToken cancellationToken)
     {
+        if (User.IsScopedManager())
+        {
+            var scope = await User.ResolveAccessScopeAsync(_unitOfWork, cancellationToken);
+            if (!scope.IsManagerScoped)
+            {
+                return Forbid();
+            }
+
+            queryParams.ScopedManagerId = scope.CallerEmployeeId;
+            queryParams.ScopedDepartmentId = scope.DepartmentId;
+        }
+
         var result = await _leaveService.GetPagedRequestsAsync(queryParams, cancellationToken);
         return Ok(ApiResponse<PagedResult<LeaveRequestDto>>.Ok(result, "Leave requests retrieved successfully."));
     }
@@ -129,13 +137,9 @@ public class LeaveController : ControllerBase
             return NotFound(ApiResponse<object>.Fail($"LeaveRequest with Id {id} not found."));
         }
 
-        if (!User.IsPrivilegedViewer())
+        if (!await User.CanAccessTargetEmployeeAsync(_unitOfWork, request.EmployeeId, cancellationToken))
         {
-            var currentEmpId = await User.ResolveEmployeeIdAsync(_unitOfWork, cancellationToken);
-            if (!currentEmpId.HasValue || currentEmpId.Value != request.EmployeeId)
-            {
-                return Forbid();
-            }
+            return Forbid();
         }
 
         return Ok(ApiResponse<LeaveRequestDto>.Ok(request, "Leave request retrieved successfully."));
@@ -173,8 +177,18 @@ public class LeaveController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail("Không tìm thấy hồ sơ nhân viên của người phê duyệt."));
         }
 
+        AccessScope? approverScope = null;
+        if (User.IsScopedManager())
+        {
+            approverScope = await User.ResolveAccessScopeAsync(_unitOfWork, cancellationToken);
+            if (!approverScope.IsManagerScoped)
+            {
+                return Forbid();
+            }
+        }
+
         var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || isAdmin;
-        var updated = await _leaveService.ApproveRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken);
+        var updated = await _leaveService.ApproveRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken, approverScope);
         return Ok(ApiResponse<LeaveRequestDto>.Ok(updated, "Leave request processed successfully."));
     }
 
@@ -194,8 +208,18 @@ public class LeaveController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail("Không tìm thấy hồ sơ nhân viên của người phê duyệt."));
         }
 
+        AccessScope? approverScope = null;
+        if (User.IsScopedManager())
+        {
+            approverScope = await User.ResolveAccessScopeAsync(_unitOfWork, cancellationToken);
+            if (!approverScope.IsManagerScoped)
+            {
+                return Forbid();
+            }
+        }
+
         var isDirectorOrAdmin = User.IsInRole(AppRoles.Director) || isAdmin;
-        var updated = await _leaveService.RejectRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken);
+        var updated = await _leaveService.RejectRequestAsync(id, approverId, isDirectorOrAdmin, dto, cancellationToken, approverScope);
         return Ok(ApiResponse<LeaveRequestDto>.Ok(updated, "Leave request rejected."));
     }
 
@@ -214,5 +238,20 @@ public class LeaveController : ControllerBase
 
         var updated = await _leaveService.CancelRequestAsync(id, callerEmpId ?? 0, isPrivilegedAdmin, cancellationToken);
         return Ok(ApiResponse<LeaveRequestDto>.Ok(updated, "Leave request cancelled."));
+    }
+
+    [HttpPost("rollover")]
+    [Authorize(Policy = AuthorizationPolicies.RequireAdminOrHR)]
+    [SwaggerOperation(Summary = "Trigger Annual Leave Balance Rollover")]
+    [ProducesResponseType(typeof(ApiResponse<LeaveRolloverResultDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RolloverLeaveBalances(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] LeaveRolloverRequestDto? dto,
+        CancellationToken cancellationToken)
+    {
+        var result = await _leaveService.RolloverAnnualLeaveAsync(
+            dto?.TargetYear,
+            dto?.MaxCarryOverDays ?? 5m,
+            cancellationToken);
+        return Ok(ApiResponse<LeaveRolloverResultDto>.Ok(result, "Annual leave rollover completed."));
     }
 }

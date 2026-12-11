@@ -31,6 +31,18 @@ public class AttendanceController : ControllerBase
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> GetAll([FromQuery] AttendanceQueryParameters queryParams, CancellationToken cancellationToken)
     {
+        if (User.IsScopedManager())
+        {
+            var scope = await User.ResolveAccessScopeAsync(_unitOfWork, cancellationToken);
+            if (!scope.IsManagerScoped)
+            {
+                return Forbid();
+            }
+
+            queryParams.ScopedManagerId = scope.CallerEmployeeId;
+            queryParams.ScopedDepartmentId = scope.DepartmentId;
+        }
+
         var result = await _attendanceService.GetPagedAttendanceAsync(queryParams, cancellationToken);
         return Ok(ApiResponse<PagedResult<AttendanceRecordDto>>.Ok(result, "Attendance records retrieved successfully."));
     }
@@ -61,13 +73,9 @@ public class AttendanceController : ControllerBase
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> GetByEmployeeId(int employeeId, CancellationToken cancellationToken)
     {
-        if (!User.IsPrivilegedViewer())
+        if (!await User.CanAccessTargetEmployeeAsync(_unitOfWork, employeeId, cancellationToken))
         {
-            var currentEmpId = await User.ResolveEmployeeIdAsync(_unitOfWork, cancellationToken);
-            if (!currentEmpId.HasValue || currentEmpId.Value != employeeId)
-            {
-                return Forbid();
-            }
+            return Forbid();
         }
 
         var records = await _attendanceService.GetAttendanceByEmployeeIdAsync(employeeId);
@@ -92,6 +100,7 @@ public class AttendanceController : ControllerBase
         }
 
         dto.EmployeeId = empId.Value;
+        dto.ClientIp = HttpContext?.Connection.RemoteIpAddress?.ToString();
 
         try
         {
@@ -126,6 +135,7 @@ public class AttendanceController : ControllerBase
         }
 
         dto.EmployeeId = empId.Value;
+        dto.ClientIp = HttpContext?.Connection.RemoteIpAddress?.ToString();
 
         var record = await _attendanceService.CheckOutAsync(dto);
         if (record == null)
@@ -145,6 +155,22 @@ public class AttendanceController : ControllerBase
         var targetDate = date ?? DateOnly.FromDateTime(TimeZoneHelper.CurrentVietnamTime);
         var result = await _attendanceService.ProcessDailyAbsencesAsync(targetDate, cancellationToken);
         return Ok(ApiResponse<AbsenceEvaluationResultDto>.Ok(result, "Daily absence evaluation completed."));
+    }
+
+    [HttpPut("{id}")]
+    [Authorize(Policy = AuthorizationPolicies.RequireAdminOrHR)]
+    [SwaggerOperation(Summary = "Update Attendance Record (Admin/HR)", Description = "Manually adjusts attendance arrival/departure timestamps or status and recalculates metrics.")]
+    [ProducesResponseType(typeof(ApiResponse<AttendanceRecordDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Update(int id, [FromBody] UpdateAttendanceDto dto, CancellationToken cancellationToken)
+    {
+        var updated = await _attendanceService.UpdateAttendanceAsync(id, dto, cancellationToken);
+        if (updated == null)
+        {
+            return NotFound(ApiResponse<object>.Fail($"Attendance record with Id {id} not found."));
+        }
+
+        return Ok(ApiResponse<AttendanceRecordDto>.Ok(updated, "Attendance record updated successfully."));
     }
 
     [HttpDelete("{id}")]

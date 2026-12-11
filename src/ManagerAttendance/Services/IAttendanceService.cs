@@ -11,6 +11,7 @@ public interface IAttendanceService
     Task<IEnumerable<AttendanceRecordDto>> GetAttendanceByEmployeeIdAsync(int employeeId);
     Task<AttendanceRecordDto> CheckInAsync(CheckInDto dto);
     Task<AttendanceRecordDto?> CheckOutAsync(CheckOutDto dto);
+    Task<AttendanceRecordDto?> UpdateAttendanceAsync(int id, UpdateAttendanceDto dto, CancellationToken cancellationToken = default);
     Task<AbsenceEvaluationResultDto> ProcessDailyAbsencesAsync(DateOnly targetDate, CancellationToken cancellationToken = default);
     Task<bool> DeleteAttendanceAsync(int id);
 }

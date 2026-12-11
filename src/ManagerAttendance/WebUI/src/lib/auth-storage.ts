@@ -1,11 +1,8 @@
-import type { AuthResponseDto, RoleType, User } from '@/types';
-
-const TOKEN_KEY = 'jwt_token';
-const REFRESH_TOKEN_KEY = 'refresh_token';
-const USER_INFO_KEY = 'user_info';
-
-export const AUTH_COOKIE_FLAG = 'ma_auth';
-export const AUTH_COOKIE_ROLE = 'ma_role';
+const LEGACY_TOKEN_KEY = 'jwt_token';
+const LEGACY_REFRESH_TOKEN_KEY = 'refresh_token';
+const LEGACY_USER_INFO_KEY = 'user_info';
+const LEGACY_COOKIE_FLAG = 'ma_auth';
+const LEGACY_COOKIE_ROLE = 'ma_role';
 
 export function getApiBaseUrl(): string {
   return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
@@ -16,77 +13,15 @@ export function getHubBaseUrl(): string {
   return apiUrl.replace(/\/api\/?$/i, '');
 }
 
-export function getAccessToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return localStorage.getItem(TOKEN_KEY);
-}
-
-export function getRefreshToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return localStorage.getItem(REFRESH_TOKEN_KEY);
-}
-
-export function getStoredUser(): User | null {
-  if (typeof window === 'undefined') return null;
-  const raw = localStorage.getItem(USER_INFO_KEY);
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as User;
-  } catch {
-    return null;
-  }
-}
-
-export function syncAuthCookies(role: string): void {
-  if (typeof document === 'undefined') return;
-  const maxAge = 60 * 60 * 24 * 7; // 7 days (matches default refresh token lifetime)
-  document.cookie = `${AUTH_COOKIE_FLAG}=1; Path=/; Max-Age=${maxAge}; SameSite=Lax`;
-  document.cookie = `${AUTH_COOKIE_ROLE}=${encodeURIComponent(role)}; Path=/; Max-Age=${maxAge}; SameSite=Lax`;
-}
-
-export function clearAuthCookies(): void {
-  if (typeof document === 'undefined') return;
-  document.cookie = `${AUTH_COOKIE_FLAG}=; Path=/; Max-Age=0; SameSite=Lax`;
-  document.cookie = `${AUTH_COOKIE_ROLE}=; Path=/; Max-Age=0; SameSite=Lax`;
-}
-
-export function saveAuthSession(data: AuthResponseDto, existingUser?: Partial<User>): User {
-  const normalizedRole = (data.role || 'Employee') as RoleType;
-  const userObj: User = {
-    id: data.userId,
-    email: data.email,
-    role: normalizedRole,
-    roles: data.roles,
-    employeeId: data.employeeId ?? existingUser?.employeeId,
-    firstName: existingUser?.firstName,
-    lastName: existingUser?.lastName,
-  };
-
+export function clearLegacyClientStorage(): void {
   if (typeof window !== 'undefined') {
-    localStorage.setItem(TOKEN_KEY, data.token);
-    if (data.refreshToken) {
-      localStorage.setItem(REFRESH_TOKEN_KEY, data.refreshToken);
-    }
-    localStorage.setItem(USER_INFO_KEY, JSON.stringify(userObj));
-    syncAuthCookies(normalizedRole);
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
+    localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
+    localStorage.removeItem(LEGACY_USER_INFO_KEY);
   }
-
-  return userObj;
-}
-
-export function saveStoredUser(user: User): void {
-  if (typeof window !== 'undefined') {
-    localStorage.setItem(USER_INFO_KEY, JSON.stringify(user));
-    syncAuthCookies(user.role);
-  }
-}
-
-export function clearAuthSession(): void {
-  if (typeof window !== 'undefined') {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(REFRESH_TOKEN_KEY);
-    localStorage.removeItem(USER_INFO_KEY);
-    clearAuthCookies();
+  if (typeof document !== 'undefined') {
+    document.cookie = `${LEGACY_COOKIE_FLAG}=; Path=/; Max-Age=0; SameSite=Lax`;
+    document.cookie = `${LEGACY_COOKIE_ROLE}=; Path=/; Max-Age=0; SameSite=Lax`;
   }
 }
 

@@ -100,20 +100,20 @@ public class OvertimeService : IOvertimeService
 
         await _unitOfWork.Overtime.AddAsync(request, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await InvalidateDashboardKpiCacheAsync(employeeId, employee.DepartmentId, cancellationToken);
+        await InvalidateDashboardKpiCacheAsync(employeeId, employee.DepartmentId, employee.DirectManagerId, cancellationToken);
 
         var created = await _unitOfWork.Overtime.GetByIdWithDetailsAsync(request.Id, cancellationToken: cancellationToken);
         return _mapper.Map<OvertimeRequestDto>(created ?? request);
     }
 
-    public async Task<OvertimeRequestDto> ApproveRequestAsync(int requestId, int? approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default)
+    public async Task<OvertimeRequestDto> ApproveRequestAsync(int requestId, int? approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default, AccessScope? approverScope = null)
     {
-        return await ReviewRequestAsync(requestId, approverEmployeeId, isDirectorOrAdmin, RequestStatus.Approved, dto, cancellationToken);
+        return await ReviewRequestAsync(requestId, approverEmployeeId, isDirectorOrAdmin, RequestStatus.Approved, dto, cancellationToken, approverScope);
     }
 
-    public async Task<OvertimeRequestDto> RejectRequestAsync(int requestId, int? approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default)
+    public async Task<OvertimeRequestDto> RejectRequestAsync(int requestId, int? approverEmployeeId, bool isDirectorOrAdmin, ReviewRequestDto? dto = null, CancellationToken cancellationToken = default, AccessScope? approverScope = null)
     {
-        return await ReviewRequestAsync(requestId, approverEmployeeId, isDirectorOrAdmin, RequestStatus.Rejected, dto, cancellationToken);
+        return await ReviewRequestAsync(requestId, approverEmployeeId, isDirectorOrAdmin, RequestStatus.Rejected, dto, cancellationToken, approverScope);
     }
 
     private async Task<OvertimeRequestDto> ReviewRequestAsync(
@@ -122,7 +122,8 @@ public class OvertimeService : IOvertimeService
         bool isDirectorOrAdmin,
         RequestStatus targetStatus,
         ReviewRequestDto? dto,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        AccessScope? approverScope)
     {
         if (!isDirectorOrAdmin && !approverEmployeeId.HasValue)
         {
@@ -151,6 +152,12 @@ public class OvertimeService : IOvertimeService
             throw new ForbiddenAccessException("You cannot review your own overtime request.");
         }
 
+        if (approverScope is { IsManagerScoped: true } &&
+            !approverScope.CanAccessEmployee(request.EmployeeId, request.Employee?.DepartmentId, request.Employee?.DirectManagerId))
+        {
+            throw new ForbiddenAccessException("You can only review overtime requests for employees in your department or direct team.");
+        }
+
         var now = DateTime.UtcNow;
         request.Status = targetStatus;
         request.ApproverId = approverEmployeeId;
@@ -163,7 +170,7 @@ public class OvertimeService : IOvertimeService
 
         var updated = await _unitOfWork.Overtime.GetByIdWithDetailsAsync(requestId, cancellationToken: cancellationToken);
         var resultEntity = updated ?? request;
-        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, cancellationToken);
+        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, resultEntity.Employee?.DirectManagerId, cancellationToken);
 
         if (_notificationService != null && resultEntity.Employee != null && !string.IsNullOrWhiteSpace(resultEntity.Employee.UserId))
         {
@@ -229,30 +236,20 @@ public class OvertimeService : IOvertimeService
 
         var updated = await _unitOfWork.Overtime.GetByIdWithDetailsAsync(requestId, cancellationToken: cancellationToken);
         var resultEntity = updated ?? request;
-        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, cancellationToken);
+        await InvalidateDashboardKpiCacheAsync(resultEntity.EmployeeId, resultEntity.Employee?.DepartmentId, resultEntity.Employee?.DirectManagerId, cancellationToken);
         return _mapper.Map<OvertimeRequestDto>(resultEntity);
     }
 
-    private async Task InvalidateDashboardKpiCacheAsync(int? employeeId, int? departmentId, CancellationToken cancellationToken)
+    private Task InvalidateDashboardKpiCacheAsync(int? employeeId, int? departmentId, int? directManagerId, CancellationToken cancellationToken)
     {
-        if (_cacheService == null)
-        {
-            return;
-        }
-
         var vnToday = DateOnly.FromDateTime(TimeZoneHelper.CurrentVietnamTime);
-        var keys = new List<string> { CacheKeys.DashboardKpi("org", vnToday) };
-
-        if (employeeId.HasValue)
-        {
-            keys.Add(CacheKeys.DashboardKpi($"emp:{employeeId.Value}", vnToday));
-        }
-
-        if (departmentId.HasValue)
-        {
-            keys.Add(CacheKeys.DashboardKpi($"dept:{departmentId.Value}", vnToday));
-        }
-
-        await _cacheService.RemoveManyAsync(keys, cancellationToken);
+        return CacheInvalidationHelper.InvalidateDashboardKpiAsync(
+            _cacheService,
+            _unitOfWork,
+            employeeId,
+            departmentId,
+            directManagerId,
+            vnToday,
+            cancellationToken);
     }
 }

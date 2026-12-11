@@ -8,6 +8,9 @@ public static class CacheKeys
     public static string WorkShiftsAll(bool includeInactive) =>
         $"hrms:workshifts:all:{includeInactive.ToString().ToLowerInvariant()}";
 
+    public static string OfficeLocationsAll(bool includeInactive) =>
+        $"hrms:officelocations:all:{includeInactive.ToString().ToLowerInvariant()}";
+
     public const string HolidaysAll = "hrms:holidays:all";
 
     public static string HolidaysByYear(int year) =>
@@ -27,4 +30,7 @@ public static class CacheKeys
 
     public static string OvertimeApproveLock(int requestId) =>
         $"lock:overtime:approve:{requestId}";
+
+    public static string CorrectionApproveLock(int requestId) =>
+        $"lock:attendance:correction:{requestId}";
 }

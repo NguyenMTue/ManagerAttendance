@@ -44,6 +44,25 @@ public class OvertimeRepository : GenericRepository<OvertimeRequest>, IOvertimeR
             .Include(ot => ot.Approver)
             .AsQueryable();
 
+        if (queryParams.ScopedManagerId.HasValue)
+        {
+            var scopedMgrId = queryParams.ScopedManagerId.Value;
+            if (queryParams.ScopedDepartmentId.HasValue)
+            {
+                var scopedDeptId = queryParams.ScopedDepartmentId.Value;
+                query = query.Where(ot => ot.Employee != null && (
+                    ot.EmployeeId == scopedMgrId ||
+                    ot.Employee.DirectManagerId == scopedMgrId ||
+                    ot.Employee.DepartmentId == scopedDeptId));
+            }
+            else
+            {
+                query = query.Where(ot => ot.Employee != null && (
+                    ot.EmployeeId == scopedMgrId ||
+                    ot.Employee.DirectManagerId == scopedMgrId));
+            }
+        }
+
         if (queryParams.EmployeeId.HasValue)
         {
             var employeeId = queryParams.EmployeeId.Value;

@@ -10,6 +10,7 @@ public class WorkShiftDto
     public TimeOnly? BreakStart { get; set; }
     public TimeOnly? BreakEnd { get; set; }
     public int GracePeriodMinutes { get; set; }
+    public bool IsOvernight { get; set; }
     public bool IsDefault { get; set; }
     public bool IsActive { get; set; }
     public DateTime CreatedAt { get; set; }
@@ -24,6 +25,7 @@ public class CreateWorkShiftDto
     public TimeOnly? BreakStart { get; set; }
     public TimeOnly? BreakEnd { get; set; }
     public int GracePeriodMinutes { get; set; } = 15;
+    public bool IsOvernight { get; set; }
     public bool IsDefault { get; set; }
 }
 
@@ -35,6 +37,7 @@ public class UpdateWorkShiftDto
     public TimeOnly? BreakStart { get; set; }
     public TimeOnly? BreakEnd { get; set; }
     public int GracePeriodMinutes { get; set; } = 15;
+    public bool IsOvernight { get; set; }
     public bool IsDefault { get; set; }
     public bool IsActive { get; set; } = true;
 }

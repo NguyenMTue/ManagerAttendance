@@ -1,18 +1,9 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
-import type { ApiResponse, AuthResponseDto } from '@/types';
-import {
-  clearAuthSession,
-  getAccessToken,
-  getApiBaseUrl,
-  getRefreshToken,
-  getStoredUser,
-  saveAuthSession,
-} from '@/lib/auth-storage';
-
-const API_BASE_URL = getApiBaseUrl();
+import { clearLegacyClientStorage } from '@/lib/auth-storage';
 
 export const apiClient = axios.create({
-  baseURL: API_BASE_URL,
+  baseURL: '/api/proxy',
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -22,64 +13,30 @@ interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
 }
 
-let refreshPromise: Promise<string | null> | null = null;
+let refreshPromise: Promise<boolean> | null = null;
 
-async function refreshAccessToken(): Promise<string | null> {
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) {
-    return null;
-  }
-
+async function refreshSessionCookie(): Promise<boolean> {
   try {
-    const response = await axios.post<ApiResponse<AuthResponseDto>>(
-      `${API_BASE_URL}/auth/refresh-token`,
-      { refreshToken },
-      { headers: { 'Content-Type': 'application/json' } }
-    );
-
-    const payload = response.data?.data;
-    if (!payload?.token) {
-      return null;
-    }
-
-    const existingUser = getStoredUser() ?? undefined;
-    saveAuthSession(payload, existingUser);
-    return payload.token;
+    const response = await axios.post('/api/session/refresh', {}, { withCredentials: true });
+    return response.status >= 200 && response.status < 300;
   } catch {
-    return null;
+    return false;
   }
 }
 
-function isAuthEndpoint(url?: string): boolean {
-  if (!url) return false;
-  return (
-    url.includes('/auth/login') ||
-    url.includes('/auth/register') ||
-    url.includes('/auth/refresh-token')
-  );
-}
-
-function redirectToLogin(): void {
-  clearAuthSession();
+async function redirectToLogin(): Promise<void> {
+  clearLegacyClientStorage();
+  try {
+    await axios.post('/api/session/logout', {}, { withCredentials: true });
+  } catch {
+    // Ignore logout errors during forced redirect
+  }
   if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
     const current = window.location.pathname + window.location.search;
     const target = current && current !== '/' ? `/login?redirect=${encodeURIComponent(current)}` : '/login';
     window.location.href = target;
   }
 }
-
-apiClient.interceptors.request.use(
-  (config) => {
-    if (typeof window !== 'undefined') {
-      const token = getAccessToken();
-      if (token && config.headers) {
-        config.headers.Authorization = `Bearer ${token}`;
-      }
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
 
 apiClient.interceptors.response.use(
   (response) => response,
@@ -91,26 +48,22 @@ apiClient.interceptors.response.use(
       status === 401 &&
       originalRequest &&
       !originalRequest._retry &&
-      !isAuthEndpoint(originalRequest.url) &&
       typeof window !== 'undefined'
     ) {
       originalRequest._retry = true;
 
       if (!refreshPromise) {
-        refreshPromise = refreshAccessToken().finally(() => {
+        refreshPromise = refreshSessionCookie().finally(() => {
           refreshPromise = null;
         });
       }
 
-      const newToken = await refreshPromise;
-      if (newToken) {
-        if (originalRequest.headers) {
-          originalRequest.headers.Authorization = `Bearer ${newToken}`;
-        }
+      const refreshed = await refreshPromise;
+      if (refreshed) {
         return apiClient(originalRequest);
       }
 
-      redirectToLogin();
+      await redirectToLogin();
     }
 
     return Promise.reject(error);

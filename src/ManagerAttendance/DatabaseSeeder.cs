@@ -307,6 +307,37 @@ public static class DatabaseSeeder
                 });
         }
 
+        if (!await dbContext.WorkShifts.AnyAsync(w => w.Code == "NIGHT-SHIFT"))
+        {
+            await dbContext.WorkShifts.AddAsync(new WorkShift
+            {
+                Code = "NIGHT-SHIFT",
+                Name = "Overnight Shift (22:00 - 06:00)",
+                StartTime = new TimeOnly(22, 0),
+                EndTime = new TimeOnly(6, 0),
+                BreakStart = new TimeOnly(2, 0),
+                BreakEnd = new TimeOnly(3, 0),
+                GracePeriodMinutes = 15,
+                IsOvernight = true,
+                IsDefault = false,
+                IsActive = true
+            });
+        }
+
+        if (!await dbContext.OfficeLocations.AnyAsync())
+        {
+            await dbContext.OfficeLocations.AddAsync(new OfficeLocation
+            {
+                Name = "Head Office (Ho Chi Minh)",
+                Address = "District 1, Ho Chi Minh City",
+                Latitude = 10.776889,
+                Longitude = 106.700806,
+                AllowedRadiusMeters = 500,
+                AllowedIpCidrs = "127.0.0.1,::1",
+                IsActive = true
+            });
+        }
+
         var defaultLeaveTypes = new[]
         {
             new LeaveType { Code = "ANNUAL", Name = "Annual Leave", Description = "Paid annual vacation leave", DefaultDaysPerYear = 12, IsPaid = true, RequiresBalance = true, IsActive = true },

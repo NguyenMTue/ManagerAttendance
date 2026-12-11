@@ -1,4 +1,5 @@
 using ManagerAttendance.Enums;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace ManagerAttendance.DTOs;
 
@@ -165,4 +166,8 @@ public class EmployeeQueryParameters
     public string? EmployeeType { get; set; }
     public string? SortBy { get; set; }
     public string? SortOrder { get; set; }
+    [BindNever]
+    public int? ScopedManagerId { get; set; }
+    [BindNever]
+    public int? ScopedDepartmentId { get; set; }
 }

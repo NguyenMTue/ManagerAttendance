@@ -96,13 +96,9 @@ public class WorkShiftsController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<EmployeeScheduleDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetEmployeeSchedules(int employeeId, CancellationToken cancellationToken)
     {
-        if (!User.IsPrivilegedViewer())
+        if (!await User.CanAccessTargetEmployeeAsync(_unitOfWork, employeeId, cancellationToken))
         {
-            var currentEmpId = await User.ResolveEmployeeIdAsync(_unitOfWork, cancellationToken);
-            if (!currentEmpId.HasValue || currentEmpId.Value != employeeId)
-            {
-                return Forbid();
-            }
+            return Forbid();
         }
 
         var schedules = await _workShiftService.GetEmployeeSchedulesAsync(employeeId, cancellationToken);
@@ -115,6 +111,11 @@ public class WorkShiftsController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<EmployeeScheduleDto>), StatusCodes.Status201Created)]
     public async Task<IActionResult> AssignSchedule([FromBody] CreateEmployeeScheduleDto dto, CancellationToken cancellationToken)
     {
+        if (!await User.CanAccessTargetEmployeeAsync(_unitOfWork, dto.EmployeeId, cancellationToken))
+        {
+            return Forbid();
+        }
+
         var created = await _workShiftService.AssignScheduleAsync(dto, cancellationToken);
         return StatusCode(StatusCodes.Status201Created, ApiResponse<EmployeeScheduleDto>.Ok(created, "Schedule assigned successfully."));
     }
@@ -126,6 +127,20 @@ public class WorkShiftsController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteSchedule(int scheduleId, CancellationToken cancellationToken)
     {
+        if (User.IsScopedManager())
+        {
+            var schedule = await _unitOfWork.EmployeeSchedules.GetByIdAsync(scheduleId, cancellationToken);
+            if (schedule == null)
+            {
+                return NotFound(ApiResponse<object>.Fail($"EmployeeSchedule with Id {scheduleId} not found."));
+            }
+
+            if (!await User.CanAccessTargetEmployeeAsync(_unitOfWork, schedule.EmployeeId, cancellationToken))
+            {
+                return Forbid();
+            }
+        }
+
         var deleted = await _workShiftService.DeleteScheduleAsync(scheduleId, cancellationToken);
         if (!deleted)
         {

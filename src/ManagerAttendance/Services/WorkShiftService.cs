@@ -52,7 +52,7 @@ public class WorkShiftService : IWorkShiftService
 
     public async Task<WorkShiftDto> CreateShiftAsync(CreateWorkShiftDto dto, CancellationToken cancellationToken = default)
     {
-        ValidateShiftTimes(dto.StartTime, dto.EndTime, dto.BreakStart, dto.BreakEnd);
+        ValidateShiftTimes(dto.StartTime, dto.EndTime, dto.BreakStart, dto.BreakEnd, dto.IsOvernight);
 
         var normalizedCode = dto.Code.Trim().ToUpperInvariant();
         var existing = await _unitOfWork.WorkShifts.GetByCodeAsync(normalizedCode, cancellationToken);
@@ -77,6 +77,7 @@ public class WorkShiftService : IWorkShiftService
                 BreakStart = dto.BreakStart,
                 BreakEnd = dto.BreakEnd,
                 GracePeriodMinutes = dto.GracePeriodMinutes,
+                IsOvernight = dto.IsOvernight,
                 IsDefault = dto.IsDefault,
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow
@@ -93,7 +94,7 @@ public class WorkShiftService : IWorkShiftService
 
     public async Task<bool> UpdateShiftAsync(int id, UpdateWorkShiftDto dto, CancellationToken cancellationToken = default)
     {
-        ValidateShiftTimes(dto.StartTime, dto.EndTime, dto.BreakStart, dto.BreakEnd);
+        ValidateShiftTimes(dto.StartTime, dto.EndTime, dto.BreakStart, dto.BreakEnd, dto.IsOvernight);
 
         var shift = await _unitOfWork.WorkShifts.GetByIdAsync(id, cancellationToken);
         if (shift == null) return false;
@@ -111,6 +112,7 @@ public class WorkShiftService : IWorkShiftService
             shift.BreakStart = dto.BreakStart;
             shift.BreakEnd = dto.BreakEnd;
             shift.GracePeriodMinutes = dto.GracePeriodMinutes;
+            shift.IsOvernight = dto.IsOvernight;
             shift.IsDefault = dto.IsDefault;
             shift.IsActive = dto.IsActive;
             shift.UpdatedAt = DateTime.UtcNow;
@@ -210,11 +212,16 @@ public class WorkShiftService : IWorkShiftService
         return true;
     }
 
-    private static void ValidateShiftTimes(TimeOnly startTime, TimeOnly endTime, TimeOnly? breakStart, TimeOnly? breakEnd)
+    private static void ValidateShiftTimes(TimeOnly startTime, TimeOnly endTime, TimeOnly? breakStart, TimeOnly? breakEnd, bool isOvernight = false)
     {
-        if (endTime <= startTime)
+        if (!isOvernight && endTime <= startTime)
         {
             throw new ArgumentException("Shift EndTime must be after StartTime.");
+        }
+
+        if (isOvernight && endTime >= startTime)
+        {
+            throw new ArgumentException("Overnight shift EndTime must be earlier than StartTime (crosses midnight).");
         }
 
         if (breakStart.HasValue != breakEnd.HasValue)
@@ -224,14 +231,42 @@ public class WorkShiftService : IWorkShiftService
 
         if (breakStart.HasValue && breakEnd.HasValue)
         {
-            if (breakEnd.Value <= breakStart.Value)
+            if (!isOvernight)
             {
-                throw new ArgumentException("BreakEnd must be after BreakStart.");
-            }
+                if (breakEnd.Value <= breakStart.Value)
+                {
+                    throw new ArgumentException("BreakEnd must be after BreakStart.");
+                }
 
-            if (breakStart.Value < startTime || breakEnd.Value > endTime)
+                if (breakStart.Value < startTime || breakEnd.Value > endTime)
+                {
+                    throw new ArgumentException("Break window must fall within the shift StartTime and EndTime.");
+                }
+            }
+            else
             {
-                throw new ArgumentException("Break window must fall within the shift StartTime and EndTime.");
+                var startMinutes = startTime.Hour * 60 + startTime.Minute;
+                var endMinutes = endTime.Hour * 60 + endTime.Minute;
+                var shiftDurationMinutes = (1440 - startMinutes) + endMinutes;
+
+                int ToOvernightOffset(TimeOnly t)
+                {
+                    var min = t.Hour * 60 + t.Minute;
+                    return t >= startTime ? min - startMinutes : (1440 - startMinutes) + min;
+                }
+
+                var breakStartOffset = ToOvernightOffset(breakStart.Value);
+                var breakEndOffset = ToOvernightOffset(breakEnd.Value);
+
+                if (breakEndOffset <= breakStartOffset)
+                {
+                    throw new ArgumentException("BreakEnd must be after BreakStart within the overnight shift.");
+                }
+
+                if (breakStartOffset < 0 || breakEndOffset > shiftDurationMinutes)
+                {
+                    throw new ArgumentException("Break window must fall within the overnight shift StartTime and EndTime.");
+                }
             }
         }
     }

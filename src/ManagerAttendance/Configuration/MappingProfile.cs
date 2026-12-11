@@ -36,7 +36,21 @@ public class MappingProfile : Profile
             .ForMember(dest => dest.EmployeeName, opt => opt.MapFrom(src => src.Employee != null ? (src.Employee.FirstName + " " + src.Employee.LastName).Trim() : string.Empty))
             .ForMember(dest => dest.EmployeeEmail, opt => opt.MapFrom(src => src.Employee != null ? src.Employee.Email : string.Empty))
             .ForMember(dest => dest.WorkShiftName, opt => opt.MapFrom(src => src.WorkShift != null ? src.WorkShift.Name : null))
-            .ForMember(dest => dest.Status, opt => opt.MapFrom(src => src.Status.ToString()));
+            .ForMember(dest => dest.Status, opt => opt.MapFrom(src => src.Status.ToString()))
+            .ForMember(dest => dest.LocationValidationStatus, opt => opt.MapFrom(src => src.LocationValidationStatus.ToString()));
+
+        // Attendance Correction Requests
+        CreateMap<AttendanceCorrectionRequest, AttendanceCorrectionRequestDto>()
+            .ForMember(dest => dest.EmployeeName, opt => opt.MapFrom(src => src.Employee != null ? (src.Employee.FirstName + " " + src.Employee.LastName).Trim() : string.Empty))
+            .ForMember(dest => dest.EmployeeEmail, opt => opt.MapFrom(src => src.Employee != null ? src.Employee.Email : string.Empty))
+            .ForMember(dest => dest.CorrectionType, opt => opt.MapFrom(src => src.CorrectionType.ToString()))
+            .ForMember(dest => dest.Status, opt => opt.MapFrom(src => src.Status.ToString()))
+            .ForMember(dest => dest.ApproverName, opt => opt.MapFrom(src => src.Approver != null ? (src.Approver.FirstName + " " + src.Approver.LastName).Trim() : null));
+
+        // Office Locations
+        CreateMap<OfficeLocation, OfficeLocationDto>();
+        CreateMap<CreateOfficeLocationDto, OfficeLocation>();
+        CreateMap<UpdateOfficeLocationDto, OfficeLocation>();
 
         CreateMap<CreateAttendanceDto, AttendanceRecord>();
         CreateMap<UpdateAttendanceDto, AttendanceRecord>();
@@ -63,13 +77,14 @@ public class MappingProfile : Profile
             .ForMember(dest => dest.EmployeeName, opt => opt.MapFrom(src => src.Employee != null ? (src.Employee.FirstName + " " + src.Employee.LastName).Trim() : string.Empty))
             .ForMember(dest => dest.LeaveTypeCode, opt => opt.MapFrom(src => src.LeaveType != null ? src.LeaveType.Code : string.Empty))
             .ForMember(dest => dest.LeaveTypeName, opt => opt.MapFrom(src => src.LeaveType != null ? src.LeaveType.Name : string.Empty))
-            .ForMember(dest => dest.RemainingDays, opt => opt.MapFrom(src => src.EntitledDays - src.UsedDays));
+            .ForMember(dest => dest.RemainingDays, opt => opt.MapFrom(src => src.EntitledDays + src.CarriedOverDays - src.UsedDays));
 
         CreateMap<LeaveRequest, LeaveRequestDto>()
             .ForMember(dest => dest.EmployeeName, opt => opt.MapFrom(src => src.Employee != null ? (src.Employee.FirstName + " " + src.Employee.LastName).Trim() : string.Empty))
             .ForMember(dest => dest.EmployeeEmail, opt => opt.MapFrom(src => src.Employee != null ? src.Employee.Email : string.Empty))
             .ForMember(dest => dest.LeaveTypeCode, opt => opt.MapFrom(src => src.LeaveType != null ? src.LeaveType.Code : string.Empty))
             .ForMember(dest => dest.LeaveTypeName, opt => opt.MapFrom(src => src.LeaveType != null ? src.LeaveType.Name : string.Empty))
+            .ForMember(dest => dest.Session, opt => opt.MapFrom(src => src.Session.ToString()))
             .ForMember(dest => dest.Status, opt => opt.MapFrom(src => src.Status.ToString()))
             .ForMember(dest => dest.ManagerApproverName, opt => opt.MapFrom(src => src.ManagerApprover != null ? (src.ManagerApprover.FirstName + " " + src.ManagerApprover.LastName).Trim() : null))
             .ForMember(dest => dest.DirectorApproverName, opt => opt.MapFrom(src => src.DirectorApprover != null ? (src.DirectorApprover.FirstName + " " + src.DirectorApprover.LastName).Trim() : null));
